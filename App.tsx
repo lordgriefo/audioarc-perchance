@@ -1,6 +1,6 @@
 
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { 
   Type, 
   generateContentServer, 
@@ -65,10 +65,11 @@ import { AIContrastBoosterModal } from './AIContrastBoosterModal';
 import { WaveformBoundaryEditor } from './WaveformBoundaryEditor';
 import { PWAInstallButton } from './PWAInstallButton';
 import { BeatSceneSegmentationModal } from './BeatSceneSegmentationModal';
+import { buildMasterProductionNotesPDF, exportMasterProductionNotesPDF } from './masterProductionNotesPdf';
+import { ShotLogView } from './ShotLogView';
+import { AppliedColorGradeMeta } from './colorGradingEngine';
 import { 
-  generateClientSideBeats, 
-  formatLyricsWithTimestamps, 
-  exportToPerchanceGenerator 
+  generateClientSideBeats 
 } from './clientAudioIntelligence';
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -114,6 +115,50 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 }
 
 
+// --- Pollinations Pay One-Click Connect Component ---
+const PolliConnectWrapper: React.FC<{
+  onKeyChange: (key: string) => void;
+}> = ({ onKeyChange }) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    container.innerHTML = '';
+    const el = document.createElement('polli-connect');
+    el.className = 'dark';
+    el.setAttribute('budget', '10');
+    el.setAttribute('expiry', '7');
+    el.setAttribute('models', 'text,image');
+    el.setAttribute('permissions', 'profile,usage');
+    el.style.setProperty('--polli-color-text-strong', '#ffffff');
+    el.style.setProperty('--polli-color-bg', 'rgba(236, 72, 153, 0.2)');
+
+    const handleChange = () => {
+      const k = (el as any).apiKey;
+      if (k) {
+        onKeyChange(k);
+      } else {
+        onKeyChange('');
+      }
+    };
+
+    el.addEventListener('change', handleChange);
+    container.appendChild(el);
+
+    if ((el as any).apiKey) {
+      onKeyChange((el as any).apiKey);
+    }
+
+    return () => {
+      el.removeEventListener('change', handleChange);
+      container.innerHTML = '';
+    };
+  }, [onKeyChange]);
+
+  return <div ref={containerRef} className="inline-flex items-center text-xs ml-1" />;
+};
+
 // --- Interfaces ---
 export interface ScenePrompt {
   id: string; 
@@ -143,6 +188,7 @@ export interface ScenePrompt {
   lipSyncPrompt?: string;
   isVoiceoverEnabled?: boolean;
   voiceoverText?: string;
+  appliedColorGrade?: AppliedColorGradeMeta;
 }
 
 interface HistoryItem {
@@ -184,7 +230,7 @@ interface OpenRouterModel {
   isFree: boolean;
 }
 
-export interface Beat {
+interface Beat {
     lyric: string;
     beat?: string;
     duration?: number;
@@ -383,6 +429,108 @@ const generateLrcContent = (
   return [...headerLines, ...lrcRows].join('\n');
 };
 
+export interface LyricSegment {
+  id: number;
+  start: number;
+  end: number;
+  text: string;
+}
+
+export const parseLrcOrSrt = (raw: string): { plainText: string; segments: LyricSegment[] } => {
+  if (!raw || typeof raw !== 'string') return { plainText: '', segments: [] };
+
+  const lines = raw.split(/\r?\n/);
+  const lrcMatches: { t: number; text: string }[] = [];
+  const srtSegments: LyricSegment[] = [];
+
+  const LRC_RE = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]\s*(.*)/;
+  const SRT_TIME_RE = /(\d{2}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{1,3})/;
+
+  let isSrt = false;
+  let currentSrtStart = 0;
+  let currentSrtEnd = 0;
+  let currentSrtText: string[] = [];
+  let srtIdx = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    const srtMatch = line.match(SRT_TIME_RE);
+    if (srtMatch) {
+      isSrt = true;
+      if (currentSrtText.length > 0) {
+        srtSegments.push({
+          id: srtIdx++,
+          start: currentSrtStart,
+          end: currentSrtEnd,
+          text: currentSrtText.join(' ').trim()
+        });
+        currentSrtText = [];
+      }
+      const sh = parseInt(srtMatch[1], 10), sm = parseInt(srtMatch[2], 10), ss = parseInt(srtMatch[3], 10), sms = parseInt(srtMatch[4].padEnd(3, '0'), 10);
+      const eh = parseInt(srtMatch[5], 10), em = parseInt(srtMatch[6], 10), es = parseInt(srtMatch[7], 10), ems = parseInt(srtMatch[8].padEnd(3, '0'), 10);
+      currentSrtStart = sh * 3600 + sm * 60 + ss + sms / 1000;
+      currentSrtEnd = eh * 3600 + em * 60 + es + ems / 1000;
+      continue;
+    }
+
+    if (isSrt) {
+      if (/^\d+$/.test(line)) continue;
+      if (line === '') {
+        if (currentSrtText.length > 0) {
+          srtSegments.push({
+            id: srtIdx++,
+            start: currentSrtStart,
+            end: currentSrtEnd,
+            text: currentSrtText.join(' ').trim()
+          });
+          currentSrtText = [];
+        }
+      } else {
+        currentSrtText.push(line);
+      }
+      continue;
+    }
+
+    const lrcMatch = line.match(LRC_RE);
+    if (lrcMatch) {
+      const mins = parseInt(lrcMatch[1], 10);
+      const secs = parseInt(lrcMatch[2], 10);
+      const ms = lrcMatch[3] ? parseInt(lrcMatch[3].padEnd(3, '0'), 10) : 0;
+      const t = mins * 60 + secs + ms / 1000;
+      const text = lrcMatch[4].trim();
+      if (text) {
+        lrcMatches.push({ t, text });
+      }
+    }
+  }
+
+  if (isSrt) {
+    if (currentSrtText.length > 0) {
+      srtSegments.push({
+        id: srtIdx++,
+        start: currentSrtStart,
+        end: currentSrtEnd,
+        text: currentSrtText.join(' ').trim()
+      });
+    }
+    const plain = srtSegments.map(s => s.text).join('\n');
+    return { plainText: plain, segments: srtSegments };
+  }
+
+  if (lrcMatches.length > 0) {
+    lrcMatches.sort((a, b) => a.t - b.t);
+    const segs: LyricSegment[] = lrcMatches.map((item, idx) => ({
+      id: idx,
+      start: item.t,
+      end: lrcMatches[idx + 1] ? lrcMatches[idx + 1].t : item.t + 4,
+      text: item.text
+    }));
+    return { plainText: raw, segments: segs };
+  }
+
+  return { plainText: raw, segments: [] };
+};
+
 const getWunderbarInfoText = () => {
   return `================================================================================
 WUNDERBAR! - Free AI Prompt Variations & Slideshow Video Tool
@@ -456,6 +604,113 @@ const fileToBase64 = (file: File): Promise<string> => {
     reader.onload = () => resolve(reader.result as string);
     reader.onerror = error => reject(error);
   });
+};
+
+const getNormalizedAudioMimeType = (file: File): string => {
+  const raw = (file.type || '').toLowerCase().trim();
+  const map: Record<string, string> = {
+    'audio/mp3': 'audio/mpeg',
+    'audio/x-mpeg': 'audio/mpeg',
+    'audio/x-mp3': 'audio/mpeg',
+    'audio/x-wav': 'audio/wav',
+    'audio/wave': 'audio/wav',
+    'audio/x-pn-wav': 'audio/wav',
+    'audio/x-m4a': 'audio/mp4',
+    'audio/m4a': 'audio/mp4',
+    'audio/x-flac': 'audio/flac',
+    'audio/x-aac': 'audio/aac',
+  };
+  if (raw && map[raw]) return map[raw];
+  if (raw && raw.startsWith('audio/')) return raw;
+
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  const extMap: Record<string, string> = {
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+    m4a: 'audio/mp4',
+    mp4: 'audio/mp4',
+    aac: 'audio/aac',
+    ogg: 'audio/ogg',
+    oga: 'audio/ogg',
+    flac: 'audio/flac',
+    webm: 'audio/webm',
+  };
+  return extMap[ext] || 'audio/mpeg';
+};
+
+const encodeMonoWavBase64 = (audioBuffer: AudioBuffer, targetSampleRate: number): string => {
+  const ratio = audioBuffer.sampleRate / targetSampleRate;
+  const outputLength = Math.max(1, Math.floor(audioBuffer.length / ratio));
+  const numChannels = audioBuffer.numberOfChannels;
+  const channels = Array.from({ length: numChannels }, (_, i) => audioBuffer.getChannelData(i));
+
+  const dataSize = outputLength * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, targetSampleRate, true);
+  view.setUint32(28, targetSampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  let offset = 44;
+  for (let i = 0; i < outputLength; i++) {
+    const srcIdx = Math.min(audioBuffer.length - 1, Math.floor(i * ratio));
+    let sample = 0;
+    for (let c = 0; c < numChannels; c++) {
+      sample += channels[c][srcIdx];
+    }
+    sample = sample / numChannels;
+    const clamped = Math.max(-1, Math.min(1, sample));
+    view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+    offset += 2;
+  }
+
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+};
+
+const prepareAudioForGemini = async (file: File): Promise<{ base64: string; mimeType: string; decodedDuration?: number }> => {
+  const normalizedMime = getNormalizedAudioMimeType(file);
+  // Compress large files (> 5MB) in-browser to mono 16kHz (or 8kHz for long tracks) WAV to keep requests fast and reliable
+  if (file.size > 5 * 1024 * 1024) {
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const ctx = new AudioCtx();
+      try {
+        const arrayBuf = await file.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(arrayBuf);
+        const targetRate = decoded.duration > 360 ? 8000 : 16000;
+        const wavBase64 = encodeMonoWavBase64(decoded, targetRate);
+        return { base64: wavBase64, mimeType: 'audio/wav', decodedDuration: decoded.duration };
+      } finally {
+        ctx.close().catch(() => {});
+      }
+    } catch (e) {
+      console.warn('In-browser audio compression skipped, using original file:', e);
+    }
+  }
+
+  const dataUrl = await fileToBase64(file);
+  return { base64: dataUrl.split(',')[1] || '', mimeType: normalizedMime };
 };
 
 const exportStoryboardAsPDF = async (filename = 'storyboard.pdf') => {
@@ -540,6 +795,7 @@ export const App: React.FC = () => {
   const sourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const animationFrameRef = useRef<number | null>(null);
   const importFileRef = useRef<HTMLInputElement | null>(null);
+  const lyricsFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // App State
   const [loading, setLoading] = useState<boolean>(false);
@@ -596,8 +852,8 @@ export const App: React.FC = () => {
   const [currentPlaybackIndex, setCurrentPlaybackIndex] = useState<number>(0);
   const playbackInterval = useRef<number | null>(null);
 
-  // Multi-Track Storyboard & Animatic Preview State
-  const [storyboardViewMode, setStoryboardViewMode] = useState<'cards' | 'multitrack'>('cards');
+  // Multi-Track Storyboard, Shot Log & Animatic Preview State
+  const [storyboardViewMode, setStoryboardViewMode] = useState<'cards' | 'multitrack' | 'shotlog'>('cards');
   const [multiTrackProject, setMultiTrackProject] = useState<MultiTrackProject | null>(null);
   const [animaticPreviewMode, setAnimaticPreviewMode] = useState<'docked' | 'floating' | 'fullscreen'>('docked');
   const [showFloatingAnimatic, setShowFloatingAnimatic] = useState<boolean>(false);
@@ -653,8 +909,6 @@ export const App: React.FC = () => {
   const [showBeatSegmentationModal, setShowBeatSegmentationModal] = useState<boolean>(false);
   const [aiEditorCommand, setAiEditorCommand] = useState('');
   const [aiEditorLoading, setAiEditorLoading] = useState(false);
-  const [isListeningSpeech, setIsListeningSpeech] = useState<boolean>(false);
-  const speechRecognitionRef = useRef<any>(null);
   const [imageIntegrationLevel, setImageIntegrationLevel] = useState<'low' | 'balanced' | 'high'>('balanced');
   const [sceneSplitThreshold, setSceneSplitThreshold] = useState<number>(50);
   const [showBulkActionMenu, setShowBulkActionMenu] = useState<'camera' | 'transition' | null>(null);
@@ -674,7 +928,9 @@ export const App: React.FC = () => {
   const [isAutoFilling, setIsAutoFilling] = useState(false);
   const [characterModalName, setCharacterModalName] = useState('');
   const [characterModalDesc, setCharacterModalDesc] = useState('');
+  const [characterModalImage, setCharacterModalImage] = useState('');
   const [isAutoDescribing, setIsAutoDescribing] = useState(false);
+  const [isGeneratingCharacterPortrait, setIsGeneratingCharacterPortrait] = useState(false);
   const [activeRemixMenu, setActiveRemixMenu] = useState<{sceneIdx: number, promptIdx: number} | null>(null);
   const [activeLinkMenu, setActiveLinkMenu] = useState<string | null>(null);
   const [animaticProgress, setAnimaticProgress] = useState({ percent: 0, status: '' });
@@ -717,8 +973,8 @@ export const App: React.FC = () => {
   });
 
   const getEffectiveGeminiKey = useCallback((): string => {
-    return 'server-managed';
-  }, []);
+    return geminiApiKey.trim() || localStorage.getItem('audioarc_gemini_key') || '';
+  }, [geminiApiKey]);
 
   const [showGeminiKeySecret, setShowGeminiKeySecret] = useState<boolean>(false);
 
@@ -738,7 +994,7 @@ export const App: React.FC = () => {
       setApiKeyStatus(fallback ? 'detected' : 'not_found');
     }
   }, []);
-  const [geminiMainModel, setGeminiMainModel] = useState<string>('gemini-3.8-flash');
+  const [geminiMainModel, setGeminiMainModel] = useState<string>('gemini-4-hydrogen');
   const [geminiUtilityModel, setGeminiUtilityModel] = useState<string>('gemini-3.1-flash-lite');
   // Image Generation
   const [imageProvider, setImageProvider] = useState<'google' | 'openrouter' | 'pollinations'>(() => {
@@ -780,7 +1036,7 @@ export const App: React.FC = () => {
   const [pollinationsModel, setPollinationsModel] = useState<string>(() => localStorage.getItem('audioarc_pollinations_model') || 'openai');
   const [pollinationsApiKey, setPollinationsApiKey] = useState<string>(() => localStorage.getItem('audioarc_pollinations_key') || '');
   const [availablePollinationsModels, setAvailablePollinationsModels] = useState<string[]>([
-    'openai', 'openai-fast', 'qwen', 'mistral', 'deepseek', 'llama', 'claude'
+    'openai', 'deepseek', 'mistral', 'llama', 'grok'
   ]);
   const [openRouterModelSearch, setOpenRouterModelSearch] = useState<string>('');
   const [openRouterImageModelSearch, setOpenRouterImageModelSearch] = useState<string>('');
@@ -900,7 +1156,7 @@ export const App: React.FC = () => {
     if (savedGemini) { 
         const c = JSON.parse(savedGemini); 
         const main = c.mainModel;
-        setGeminiMainModel(AI_MODELS.main.includes(main) ? main : 'gemini-3.8-flash'); 
+        setGeminiMainModel(AI_MODELS.main.includes(main) ? main : 'gemini-4-hydrogen'); 
         const utility = c.utilityModel;
         setGeminiUtilityModel(AI_MODELS.utility.includes(utility) ? utility : 'gemini-3.1-flash-lite'); 
         setImageProvider(c.imageProvider || 'google');
@@ -1451,10 +1707,68 @@ export const App: React.FC = () => {
 
               if (!res.ok) {
                   let errText = `HTTP ${res.status}: ${res.statusText}`;
+                  let requiresKey = res.status === 401 || res.status === 402;
                   try {
                       const errData = await res.json();
                       errText = errData.error?.message || errData.message || JSON.stringify(errData);
+                      if (/api key is required|quota|pollen|usdc/i.test(errText)) {
+                          requiresKey = true;
+                      }
                   } catch {}
+
+                  // Auto-fallback 1: If current model requires an API key and user has none, retry with free 'openai' model
+                  if (requiresKey && !pollinationsApiKey.trim() && (pollinationsModel || 'openai') !== 'openai') {
+                      console.warn(`[Pollinations] Model '${pollinationsModel}' requires API key. Auto-recovering with free 'openai' model.`);
+                      payload.model = 'openai';
+                      try {
+                          const retryRes = await fetch(url, {
+                              method: 'POST',
+                              signal: controller.signal,
+                              headers,
+                              body: JSON.stringify(payload)
+                          });
+                          if (retryRes.ok) {
+                              const retryData = await retryRes.json();
+                              resultText = retryData.choices?.[0]?.message?.content || '';
+                              if (resultText) {
+                                  updateUsage(null, prompt, resultText);
+                                  return resultText;
+                              }
+                          }
+                      } catch (retryErr) {
+                          console.warn('[Pollinations] Fallback to openai model failed:', retryErr);
+                      }
+                  }
+
+                  // Auto-fallback 2: If gen.pollinations.ai endpoint throws key requirement, fallback to text.pollinations.ai
+                  if (!pollinationsApiKey.trim()) {
+                      try {
+                          console.warn('[Pollinations] Falling back to text.pollinations.ai anonymous endpoint.');
+                          const fbUrl = 'https://text.pollinations.ai/';
+                          const fbPayload = {
+                              messages: payload.messages,
+                              model: 'openai',
+                              jsonMode: isJson,
+                              seed: Math.floor(Math.random() * 1000000)
+                          };
+                          const fbRes = await fetch(fbUrl, {
+                              method: 'POST',
+                              signal: controller.signal,
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify(fbPayload)
+                          });
+                          if (fbRes.ok) {
+                              const fbText = await fbRes.text();
+                              if (fbText) {
+                                  updateUsage(null, prompt, fbText);
+                                  return fbText;
+                              }
+                          }
+                      } catch (fbErr) {
+                          console.warn('[Pollinations] Fallback to text.pollinations.ai failed:', fbErr);
+                      }
+                  }
+
                   throw new Error(`Pollinations Error: ${errText}`);
               }
               const data = await res.json();
@@ -1843,116 +2157,175 @@ IMPORTANT: Respond with ONLY a valid, complete JSON array of scene objects. Do n
 
 
   const handleAudioIntelligence = async () => {
-    if (!audioFile || !audioUrl || audioDuration === 0) {
-      setErrorMessage("Please upload an audio file and wait for it to load before analyzing.");
+    if (!audioFile || !audioUrl) {
+      setErrorMessage("Please upload an audio file before running Audio Intelligence.");
       return;
     }
 
     setLoading(true);
     setStoryboard(null);
     stopRef.current = false;
-    setProgress('Analyzing audio track...');
+    setProgress('Preparing audio track...');
     
     try {
+        const preparedAudio = await prepareAudioForGemini(audioFile);
+        const base64 = preparedAudio.base64;
+        const audioMimeType = preparedAudio.mimeType;
+
+        let resolvedDuration = audioDuration || preparedAudio.decodedDuration || 0;
+        if (resolvedDuration <= 0) {
+          try {
+            const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+            const ctx = new AudioCtx();
+            try {
+              const decoded = await ctx.decodeAudioData(await audioFile.arrayBuffer());
+              resolvedDuration = decoded.duration;
+              if (resolvedDuration > 0) setAudioDuration(resolvedDuration);
+            } finally {
+              ctx.close().catch(() => {});
+            }
+          } catch {}
+        }
+        if (resolvedDuration <= 0) {
+          throw new Error("Audio track duration is still loading or could not be read. Please wait a moment and try again.");
+        }
+
         const style = VISUAL_STYLES.find(s => s.id === selectedStyleId) || VISUAL_STYLES[0];
         const influenceList = getInfluenceDescriptions(selectedInfluences, customInfluences);
         const referenceContext = visualRefs.length > 0 ? `CASTING DIRECTIVE:\nMain Characters:\n${visualRefs.map((r, i) => `CHARACTER ${i+1}: "${r.name}" - Appearance: ${r.description}`).join('\n')}\n` : "";
 
-        const exactDuration = Math.floor(audioDuration);
-        let beats: Beat[] = [];
-
+        const exactDuration = Math.max(4, Math.floor(resolvedDuration));
+        
         // --- STEP 1: Audio Breakdown ---
-        if (provider === 'gemini') {
-            setProgress('Listening to the track with Gemini Multimodal...');
-            const base64 = (await fileToBase64(audioFile)).split(',')[1];
-            const breakdownPrompt = {
-                parts: [
-                    { inlineData: { mimeType: audioFile.type, data: base64 } },
-                    { text: `Analyze this audio track, which is exactly ${exactDuration} seconds long. Break it down into timed scenes.` }
-                ]
-            };
-            const breakdownSystemInstruction = `You are a music video script supervisor. Listen to this audio and break it down into timed scenes.
-            
-GOAL: The sum of all 'duration' values MUST equal exactly ${exactDuration} seconds. This is critical.
-CONSTRAINT: Individual scene durations must be between 4 and 10 seconds. Break longer lyrical or instrumental passages into multiple shots.
+        setProgress('Listening and analyzing rhythm & lyrics...');
+        const breakdownPrompt = {
+            parts: [
+                { inlineData: { mimeType: audioMimeType, data: base64 } },
+                { text: `Listen carefully to this audio track (total duration: ${exactDuration} seconds). Transcribe the vocals/lyrics and divide the full ${exactDuration}-second track into timed music video scenes from start to finish.` }
+            ]
+        };
+        const breakdownSystemInstruction = `You are a music video script supervisor. Listen to this audio and break it down into timed scenes.
+        
+GOAL: The sum of all 'duration' values MUST equal approximately ${exactDuration} seconds. Never return an empty array.
+CONSTRAINT: Individual scene durations must be between 4 and 10 seconds. Break longer lyrical or instrumental passages into multiple shots. If a section is instrumental, label lyric as "[Instrumental]".
 
 TASKS:
 1. Transcribe lyrics for each scene.
 2. Identify instrumental sections (Intros, Outros, Breaks).
-3. Assign a logical duration to each scene to meet the total duration.
-4. Group scenes by musical sections (e.g., Verse 1, Chorus, Bridge).
+3. Assign a logical duration (number of seconds) to each scene to span the full ${exactDuration} seconds.
+4. Group scenes by musical sections (e.g., Intro, Verse 1, Chorus, Bridge, Outro).
 
-OUTPUT: Return ONLY a valid JSON Array of objects with keys: "lyric", "duration", and "groupName".`;
+OUTPUT: Return ONLY a valid JSON Array of objects with keys: "lyric" (string), "duration" (number), and "groupName" (string).`;
 
-            const breakdownResult = await generateContentServer({
-                model: geminiUtilityModel,
-                contents: breakdownPrompt,
-                config: {
+        const breakdownSchema = {
+            type: Type.ARRAY,
+            items: {
+                type: Type.OBJECT,
+                properties: {
+                    lyric: { type: Type.STRING },
+                    duration: { type: Type.NUMBER },
+                    groupName: { type: Type.STRING }
+                },
+                required: ["lyric", "duration"]
+            }
+        };
+
+        const runBreakdownCall = async (modelToUse: string, useSchema: boolean) => {
+          return await generateContentServer({
+              model: modelToUse,
+              contents: breakdownPrompt,
+              config: useSchema
+                ? {
                     systemInstruction: breakdownSystemInstruction,
                     responseMimeType: 'application/json',
-                    responseSchema: {
-                        type: Type.ARRAY,
-                        items: {
-                            type: Type.OBJECT,
-                            properties: {
-                                lyric: { type: Type.STRING },
-                                duration: { type: Type.NUMBER },
-                                groupName: { type: Type.STRING }
-                            },
-                            required: ["lyric", "duration"]
-                        }
-                    }
-                }
-            });
+                    responseSchema: breakdownSchema,
+                  }
+                : {
+                    systemInstruction: breakdownSystemInstruction,
+                    responseMimeType: 'application/json',
+                  }
+          });
+        };
 
+        let beats: Beat[] = [];
+        if (provider === 'gemini') {
+          let breakdownResult = await runBreakdownCall(geminiUtilityModel || 'gemini-3.1-flash-lite', true);
+          if (stopRef.current) return;
+          updateUsage(breakdownResult);
+
+          let parsedRaw: any = null;
+          try {
+            parsedRaw = JSON.parse(cleanJSON(breakdownResult.text || '[]'));
+          } catch {
+            parsedRaw = [];
+          }
+          beats = Array.isArray(parsedRaw) ? normalizeKeys(parsedRaw) : [];
+
+          // Retry with flash-lite without strict schema if first call returned empty array
+          if (!beats || beats.length === 0) {
+            setProgress('Retrying audio breakdown...');
+            breakdownResult = await runBreakdownCall('gemini-3.1-flash-lite', false);
             if (stopRef.current) return;
             updateUsage(breakdownResult);
-            beats = normalizeKeys(JSON.parse(cleanJSON(breakdownResult.text || '[]')));
-        } else {
-            // Client-Side Web Audio Breakdown
-            setProgress('Computing Web Audio rhythm, intensity profile & beat peaks...');
-            let intensityToUse = audioIntensityData;
-            let dropsToUse = detectedBeatDrops;
-
-            if (!intensityToUse && audioFile) {
-                try {
-                    const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
-                    const arrayBuffer = await audioFile.arrayBuffer();
-                    const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
-                    intensityToUse = extractIntensityFromAudioBuffer(audioBuffer);
-                    setAudioIntensityData(intensityToUse);
-                    dropsToUse = detectAudioPeakDrops(intensityToUse, audioBuffer.duration, {
-                        sensitivity: snapSensitivity,
-                        minDistanceSeconds: snapMinSceneDuration
-                    });
-                    setDetectedBeatDrops(dropsToUse);
-                    audioContext.close();
-                } catch (e) {
-                    console.warn("Client-side audio analysis fallback", e);
-                }
+            try {
+              const retryParsed = JSON.parse(cleanJSON(breakdownResult.text || '[]'));
+              beats = Array.isArray(retryParsed) ? normalizeKeys(retryParsed) : [];
+            } catch {
+              beats = [];
             }
+          }
+        } else {
+          // Client-side Web Audio breakdown (100% free, browser-native, works with Pollinations)
+          setProgress('Computing Web Audio rhythm, intensity profile & beat peaks...');
+          let intensityToUse = audioIntensityData;
+          let dropsToUse = detectedBeatDrops;
 
-            const clientBeats = generateClientSideBeats(
-                audioDuration,
-                intensityToUse,
-                dropsToUse,
-                lyrics,
-                {
-                    minSceneDuration: 4.0,
-                    maxSceneDuration: 10.0,
-                    targetSceneDuration: 6.0,
-                    sensitivity: snapSensitivity
-                }
-            );
+          if (!intensityToUse && audioFile) {
+            try {
+              const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+              const ctx = new AudioCtx();
+              try {
+                const audioBuffer = await ctx.decodeAudioData(await audioFile.arrayBuffer());
+                intensityToUse = extractIntensityFromAudioBuffer(audioBuffer);
+                setAudioIntensityData(intensityToUse);
+                dropsToUse = detectAudioPeakDrops(intensityToUse, audioBuffer.duration, {
+                  sensitivity: snapSensitivity,
+                  minDistanceSeconds: snapMinSceneDuration
+                });
+                setDetectedBeatDrops(dropsToUse);
+              } finally {
+                ctx.close().catch(() => {});
+              }
+            } catch (e) {
+              console.warn("Client-side audio analysis fallback", e);
+            }
+          }
 
-            beats = clientBeats.map(cb => ({
-                lyric: cb.lyric,
-                beat: cb.beat,
-                duration: cb.duration,
-                groupName: cb.groupName
-            }));
+          const clientBeats = generateClientSideBeats(
+            exactDuration,
+            intensityToUse,
+            dropsToUse,
+            lyrics,
+            {
+              minSceneDuration: 4.0,
+              maxSceneDuration: 10.0,
+              targetSceneDuration: 6.0,
+              sensitivity: snapSensitivity
+            }
+          );
+
+          beats = clientBeats.map(cb => ({
+            lyric: cb.lyric,
+            beat: cb.beat,
+            duration: cb.duration,
+            groupName: cb.groupName
+          }));
         }
 
+        if (!beats || beats.length === 0) {
+          throw new Error("Could not extract scenes from this audio track. Try trimming or using a shorter MP3/WAV track, or paste lyrics manually.");
+        }
+        
         // Normalize durations to match exactDuration
         const currentTotal = beats.reduce((acc, b) => acc + (b.duration || 0), 0);
         if (currentTotal > 0 && Math.abs(currentTotal - exactDuration) > 0.1) {
@@ -2041,7 +2414,7 @@ Keys: "lyric", "description", "imagePrompt", "videoPrompts", "soraPrompt", "grou
                 }
 
                 if (stopRef.current) return;
-                const batchData: any[] = normalizeKeys(JSON.parse(cleanJSON(batchJsonText)));
+                const batchData: any[] = normalizeKeys(JSON.parse(cleanJSON(batchJsonText || '[]')));
                 
                 const processedBatch = batchData.map((detail, index) => {
                     const originalBeat = batch[index];
@@ -2104,83 +2477,6 @@ Keys: "lyric", "description", "imagePrompt", "videoPrompts", "soraPrompt", "grou
         setLoading(false);
         setBatchGenState(prev => ({ ...prev, generating: false }));
     }
-  };
-
-  const toggleSpeechDictation = () => {
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      setNotification("Speech Recognition is not supported in this browser. Please use Chrome, Edge, or Safari.");
-      setTimeout(() => setNotification(null), 3500);
-      return;
-    }
-
-    if (isListeningSpeech) {
-      try {
-        speechRecognitionRef.current?.stop();
-      } catch {}
-      setIsListeningSpeech(false);
-      return;
-    }
-
-    try {
-      const recognition = new SpeechRecognition();
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.lang = 'en-US';
-
-      recognition.onstart = () => {
-        setIsListeningSpeech(true);
-        setNotification("Microphone active: Speak or play lyrics to transcribe...");
-      };
-
-      recognition.onresult = (event: any) => {
-        let final = '';
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
-          if (event.results[i].isFinal) {
-            final += event.results[i][0].transcript + '\n';
-          }
-        }
-        if (final) {
-          setLyrics(prev => prev ? `${prev.trim()}\n${final.trim()}` : final.trim());
-        }
-      };
-
-      recognition.onerror = (event: any) => {
-        console.warn("Speech recognition notice", event);
-        setIsListeningSpeech(false);
-      };
-
-      recognition.onend = () => {
-        setIsListeningSpeech(false);
-      };
-
-      speechRecognitionRef.current = recognition;
-      recognition.start();
-    } catch (err: any) {
-      console.error("Failed to start speech recognition", err);
-      setIsListeningSpeech(false);
-    }
-  };
-
-  const handleAlignLyricsToAudio = () => {
-    if (!audioDuration || audioDuration === 0) {
-      setNotification("Please upload an audio file first to align lyrics to audio timestamps.");
-      setTimeout(() => setNotification(null), 3000);
-      return;
-    }
-
-    const beats = generateClientSideBeats(
-      audioDuration,
-      audioIntensityData,
-      detectedBeatDrops,
-      lyrics,
-      { sensitivity: snapSensitivity }
-    );
-
-    const formatted = formatLyricsWithTimestamps(lyrics, beats);
-    setLyrics(formatted);
-    setNotification("Lyrics synchronized with audio scene timestamps!");
-    setTimeout(() => setNotification(null), 3000);
   };
 
   const visualize = () => {
@@ -2334,6 +2630,64 @@ Keys: "lyric", "description", "imagePrompt", "videoPrompts", "soraPrompt", "grou
     } finally {
         setIsAnalyzingAudio(false);
     }
+  };
+
+  const hasLrcOrSrtTimestamps = useMemo(() => {
+    return /\[\d{1,2}:\d{2}/.test(lyrics) || /\d{2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->/.test(lyrics);
+  }, [lyrics]);
+
+  const handleLyricsFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const content = event.target?.result as string;
+      if (!content) return;
+      setLyrics(content);
+      const parsed = parseLrcOrSrt(content);
+      if (parsed.segments.length > 0) {
+        setNotification(`Loaded ${file.name} with ${parsed.segments.length} timestamped lines. Click 'Sync Timed Scenes' to generate storyboard!`);
+        setTimeout(() => setNotification(null), 5000);
+      } else {
+        setNotification(`Imported text from ${file.name}`);
+        setTimeout(() => setNotification(null), 3000);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleSyncStoryboardFromLrc = () => {
+    const parsed = parseLrcOrSrt(lyrics);
+    if (parsed.segments.length === 0) {
+      setNotification("No timestamped lines (LRC [mm:ss] or SRT) found in the lyrics text.");
+      setTimeout(() => setNotification(null), 3000);
+      return;
+    }
+    pushToHistory();
+    const style = VISUAL_STYLES.find(s => s.id === selectedStyleId) || VISUAL_STYLES[0];
+    const newScenes: ScenePrompt[] = parsed.segments.map((seg, idx) => {
+      const segDur = Math.max(1, Math.round((seg.end - seg.start) * 10) / 10);
+      return {
+        id: `scene-${Date.now()}-${idx}`,
+        lyric: seg.text,
+        description: `Visual for: ${seg.text}`,
+        imagePrompt: `${seg.text}, ${style.visualDetails}, cinematic lighting, 8k resolution`,
+        videoPrompts: [
+          `Subtle atmospheric camera drift on ${seg.text}`,
+          `Dynamic camera movement across the scene for ${seg.text}`,
+          `Stylistic cinematic lens motion reflecting ${seg.text}`
+        ],
+        soraPrompt: `Cinematic wide shot matching: ${seg.text}. ${style.name} visual style, high production quality.`,
+        duration: segDur,
+        startTime: formatTime(seg.start),
+        endTime: formatTime(seg.end),
+        groupName: idx === 0 ? 'Intro' : `Scene ${idx + 1}`
+      };
+    });
+    setStoryboard(newScenes);
+    setNotification(`Successfully created ${newScenes.length} scenes synchronized to your timestamps!`);
+    setTimeout(() => setNotification(null), 4000);
   };
 
   const handleSnapToBeats = (options?: SnapToBeatsOptions) => {
@@ -3399,7 +3753,7 @@ One-sentence scene summary:`;
     setConnectionError(null);
     try {
       if (providerToTest === 'gemini') {
-        await pingGeminiServer(geminiUtilityModel || geminiMainModel || 'gemini-3.8-flash');
+        await pingGeminiServer(geminiUtilityModel || geminiMainModel || 'gemini-4-hydrogen');
         setApiKeyStatus('detected');
       } else if (providerToTest === 'openai') {
         if (!openAIKey.trim()) throw new Error("OpenAI API Key has not been entered.");
@@ -3504,9 +3858,18 @@ One-sentence scene summary:`;
       const res = await fetch(testUrl);
       if (res.ok) {
         const data = await res.json();
+        const hasKey = Boolean(pollinationsApiKey.trim());
         if (Array.isArray(data.data)) {
-          const names = data.data.map((m: any) => m.id || m.name).filter(Boolean);
-          if (names.length > 0) setAvailablePollinationsModels(names);
+          // If user has no API key, filter to free models (paid_only: false)
+          const models = data.data
+            .filter((m: any) => hasKey || !m.paid_only)
+            .map((m: any) => {
+              if (m.aliases && m.aliases.length > 0) return m.aliases[0];
+              return m.id || m.name;
+            })
+            .filter(Boolean);
+          const unique = Array.from(new Set(['openai', 'deepseek', 'mistral', 'llama', 'grok', ...models]));
+          if (unique.length > 0) setAvailablePollinationsModels(unique);
         } else if (Array.isArray(data)) {
           const names = data.map((m: any) => m.name || m.id).filter(Boolean);
           if (names.length > 0) setAvailablePollinationsModels(names);
@@ -3560,7 +3923,7 @@ One-sentence scene summary:`;
             }
         }
     }
-  }, [showSettings, provider, settingsTab, openRouterKey, openAIKey, lmStudioUrl, pollinationsUrl]);
+  }, [showSettings, provider, settingsTab, openRouterKey, openAIKey, lmStudioUrl, pollinationsUrl, pollinationsApiKey]);
   
   const handleGenerateScript = async () => {
     if (!storyboard) return;
@@ -3910,7 +4273,7 @@ Note: "category" must be one of: "lighting", "camera", "color", "motion", "aesth
           reader.onerror = reject;
           reader.readAsDataURL(blob);
         });
-        mimeType = blob.type || 'image/jpeg';
+        mimeType = 'image/jpeg';
       } else if (imageProvider === 'openrouter') {
         if (!openRouterKey) throw new Error("OpenRouter API Key is required for image generation.");
         const response = await fetch(`${openRouterUrl.trim().replace(/\/$/, '')}/images/generations`, {
@@ -4481,14 +4844,63 @@ Note: "category" must be one of: "lighting", "camera", "color", "motion", "aesth
     }
   };
 
+  const handleGenerateCharacterPortrait = async (providerChoice: 'pollinations' | 'perchance') => {
+    if (!characterModalName && !characterModalDesc) {
+      setErrorMessage("Please enter a character name or visual description first.");
+      return;
+    }
+    const cleanName = characterModalName.trim() || 'Character';
+    const cleanDesc = characterModalDesc.trim() || 'cinematic portrait';
+    const prompt = `Cinematic character portrait of ${cleanName}, ${cleanDesc}, 8k, detailed facial features, character concept art, striking lighting, neutral background, 50mm portrait lens, photorealistic, cinematic continuity`;
+
+    if (providerChoice === 'perchance') {
+      const url = `https://perchance.org/ai-text-to-image-generator#prompt=${encodeURIComponent(prompt)}`;
+      window.open(url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+
+    setIsGeneratingCharacterPortrait(true);
+    try {
+      const seed = Math.floor(Math.random() * 9999999);
+      const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=768&height=768&nologo=true&seed=${seed}`;
+      
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`Image service HTTP ${res.status}`);
+      const blob = await res.blob();
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const base64 = reader.result as string;
+        setCharacterModalImage(base64);
+        setIsGeneratingCharacterPortrait(false);
+      };
+      reader.readAsDataURL(blob);
+    } catch (e: any) {
+      console.warn("Pollinations direct fetch fallback to URL:", e);
+      const seed = Math.floor(Math.random() * 9999999);
+      setCharacterModalImage(`https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=768&height=768&nologo=true&seed=${seed}`);
+      setIsGeneratingCharacterPortrait(false);
+    }
+  };
+
+  const handleCharacterImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const base64 = event.target?.result as string;
+      if (base64) setCharacterModalImage(base64);
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleSaveCharacter = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!characterModalName || !characterModalDesc) return;
+    if (!characterModalName) return;
     const newCharacter: VisualReference = {
       id: generateUUID(),
       name: characterModalName,
-      description: characterModalDesc,
-      image: '', // This signifies a text-only character
+      description: characterModalDesc || "Custom character reference",
+      image: characterModalImage || '',
       analyzing: false,
     };
     const newRefs = [newCharacter, ...visualRefs];
@@ -4497,6 +4909,7 @@ Note: "category" must be one of: "lighting", "camera", "color", "motion", "aesth
     setShowCharacterCreator(false);
     setCharacterModalName('');
     setCharacterModalDesc('');
+    setCharacterModalImage('');
   };
 
   const handleExecuteQuickSwap = async (config: QuickSwapConfig) => {
@@ -4911,7 +5324,47 @@ Output ONLY valid JSON with keys:
     await exportStoryboardAsPDF(filename);
   };
 
-  const handleExport = async (type: 'json' | 'txt' | 'image_txt' | 'video_txt' | 'image_csv' | 'shotlist_csv' | 'zip' | 'sora_txt' | 'comfy_image' | 'comfy_video' | 'screenplay' | 'lrc' | 'wunderbar' | 'google_flow' | 'google_flow_apps_script' | 'perchance') => {
+  const handleExportMasterProductionNotesPDF = async () => {
+    const hasAnyContent =
+      Boolean(storyboard && storyboard.length > 0) ||
+      visualRefs.length > 0 ||
+      Boolean(lyrics.trim()) ||
+      Boolean(narrative.trim()) ||
+      selectedInfluences.length > 0;
+
+    if (!hasAnyContent) {
+      setErrorMessage("Add lyrics, characters, visual styles, or a storyboard first to export Master Production Notes.");
+      return;
+    }
+
+    try {
+      setNotification("Compiling Master Production Notes PDF...");
+      const filename = getExportFilename('master_production_notes', 'pdf');
+      await exportMasterProductionNotesPDF(
+        {
+          projectName,
+          narrative,
+          lyrics,
+          audioFileName,
+          audioDuration,
+          selectedStyleId,
+          selectedInfluences,
+          customInfluences,
+          visualRefs,
+          storyboard,
+        },
+        filename
+      );
+      setNotification("Master Production Notes PDF downloaded!");
+      setTimeout(() => setNotification(null), 3500);
+    } catch (e: any) {
+      console.error("Master Production Notes PDF export failed:", e);
+      setNotification(null);
+      setErrorMessage(`Failed to generate Master Production Notes PDF: ${e?.message || 'Unknown error'}`);
+    }
+  };
+
+  const handleExport = async (type: 'json' | 'txt' | 'image_txt' | 'video_txt' | 'image_csv' | 'shotlist_csv' | 'zip' | 'sora_txt' | 'comfy_image' | 'comfy_video' | 'screenplay' | 'lrc' | 'wunderbar' | 'google_flow' | 'google_flow_apps_script') => {
       if (!storyboard && !['json', 'lrc', 'wunderbar', 'google_flow', 'google_flow_apps_script'].includes(type)) return setErrorMessage("No storyboard to export.");
       if (type === 'lrc' && !storyboard && (!lyrics || !lyrics.trim())) return setErrorMessage("Please enter lyrics or create a storyboard first to export an .lrc lyric sheet.");
       
@@ -5048,11 +5501,6 @@ Output ONLY valid JSON with keys:
               filename = getExportFilename('google_flow_automation', 'js');
               mime = "text/javascript";
               break;
-          case 'perchance':
-              content = exportToPerchanceGenerator(storyboard!, projectName || 'AudioArc Project', narrative, selectedStyle.name);
-              filename = getExportFilename('perchance_generator', 'txt');
-              mime = "text/plain";
-              break;
           case 'zip':
                 // This case is handled by handleExportProjectZip
                 return;
@@ -5141,6 +5589,25 @@ Output ONLY valid JSON with keys:
         // Add Google Flow Production Script & Apps Script automation
         zip.file('google_flow_script.txt', getGoogleFlowScript());
         zip.file('google_flow_automation.js', getGoogleAppsScriptCode());
+
+        // Add Master Production Notes PDF
+        try {
+            const notesPdf = await buildMasterProductionNotesPDF({
+                projectName,
+                narrative,
+                lyrics,
+                audioFileName,
+                audioDuration,
+                selectedStyleId,
+                selectedInfluences,
+                customInfluences,
+                visualRefs,
+                storyboard,
+            });
+            zip.file('master_production_notes.pdf', notesPdf.output('arraybuffer'));
+        } catch (pdfErr) {
+            console.warn('Skipped Master Production Notes PDF inside ZIP:', pdfErr);
+        }
 
         // Add images
         const imgFolder = zip.folder("images");
@@ -5252,7 +5719,7 @@ Output ONLY valid JSON with keys:
       console.log("Storyboard set:", data.storyboard);
 
       setProvider(data.provider || 'gemini');
-      setGeminiMainModel(AI_MODELS.main.includes(data.geminiMainModel) ? data.geminiMainModel : 'gemini-3.8-flash');
+      setGeminiMainModel(AI_MODELS.main.includes(data.geminiMainModel) ? data.geminiMainModel : 'gemini-4-hydrogen');
       setGeminiUtilityModel(AI_MODELS.utility.includes(data.geminiUtilityModel) ? data.geminiUtilityModel : 'gemini-3.1-flash-lite');
       setImageProvider(data.imageProvider || 'google');
       setGeminiImageModel(AI_MODELS.image.gemini.includes(data.geminiImageModel) ? data.geminiImageModel : 'gemini-3.1-flash-image');
@@ -6252,12 +6719,12 @@ ${JSON.stringify(simplifiedBatch, null, 2)}
                 </div>
             </div>
         </div>
-        <div className="hidden md:flex items-center gap-3 bg-white/5 border border-white/5 rounded-full px-4 py-1.5 backdrop-blur-md">
-            <div className="flex items-center gap-1.5 text-xs text-gray-300 font-medium border-r border-white/10 pr-3"> <Film size={12} className="text-purple-400"/> {selectedStyle.name} </div>
-            <div className="flex items-center gap-1.5 text-xs text-gray-300 font-medium border-r border-white/10 pr-3"> <Grid size={12} className="text-blue-400"/> {selectedInfluences.length} Inf. </div>
+        <div className="hidden md:flex items-center gap-2 bg-white/5 border border-white/5 rounded-full px-2.5 py-1 backdrop-blur-md shrink-0">
+            <div className="hidden 2xl:flex items-center gap-1.5 text-xs text-gray-300 font-medium border-r border-white/10 pr-2.5"> <Film size={12} className="text-purple-400"/> {selectedStyle.name} </div>
+            <div className="hidden 2xl:flex items-center gap-1.5 text-xs text-gray-300 font-medium border-r border-white/10 pr-2.5"> <Grid size={12} className="text-blue-400"/> {selectedInfluences.length} Inf. </div>
             <button 
               onClick={() => { setColorGradeFocusSceneIndex(null); setShowColorGradeModal(true); }}
-              className="flex items-center gap-1.5 text-xs text-purple-300 hover:text-white font-medium border-r border-white/10 pr-3 transition-colors"
+              className="hidden 2xl:flex items-center gap-1.5 text-xs text-purple-300 hover:text-white font-medium border-r border-white/10 pr-2.5 transition-colors"
               title="Open Color Grading & Filter Recommendations Studio"
             >
               <Palette size={12} className="text-purple-400"/> Color Grade
@@ -6275,7 +6742,7 @@ ${JSON.stringify(simplifiedBatch, null, 2)}
                 {showFloatingAnimatic && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />}
               </button>
             )}
-            <div className="flex items-center">
+            <div className="flex items-center gap-2">
               <HeaderConnectionStatus
                 provider={provider}
                 connectionStatus={connectionStatus}
@@ -6298,6 +6765,12 @@ ${JSON.stringify(simplifiedBatch, null, 2)}
                 onTestConnection={() => handleTestConnection(provider)}
                 isTestingConnection={testStatuses[provider] === 'testing'}
               />
+              <PolliConnectWrapper onKeyChange={(k) => {
+                setPollinationsApiKey(k);
+                try {
+                  localStorage.setItem('audioarc_pollinations_key', k);
+                } catch {}
+              }} />
             </div>
         </div>
         <div className="flex items-center gap-4">
@@ -6328,7 +6801,7 @@ ${JSON.stringify(simplifiedBatch, null, 2)}
             <div className="hidden md:block h-6 w-px bg-white/10"></div>
             
             {/* PWA Install Button for Android, iPhone, and Desktop */}
-            <div className="flex items-center">
+            <div className="hidden 2xl:flex items-center">
               <PWAInstallButton compact />
             </div>
 
@@ -6356,15 +6829,15 @@ ${JSON.stringify(simplifiedBatch, null, 2)}
                 <input type="file" ref={importFileRef} accept=".json,.zip" onChange={handleImportProject} className="hidden" />
                 <button onClick={handleTriggerImport} className="p-2 rounded hover:bg-white/10 border border-transparent hover:border-white/10 transition-all" title="Import Project"><FolderOpen size={20}/></button>
                 <button onClick={() => handleExport('json')} className="p-2 rounded hover:bg-white/10 border border-transparent hover:border-white/10 transition-all" title="Download Backup (.json)"><Download size={20}/></button>
-                <button onClick={handleExportPDF} className="p-2 rounded hover:bg-white/10 border border-transparent hover:border-white/10 transition-all text-blue-400 hover:text-blue-300" title="Export PDF"><Printer size={20}/></button>
+                <button onClick={handleExportPDF} className="hidden 2xl:flex p-2 rounded hover:bg-white/10 border border-transparent hover:border-white/10 transition-all text-blue-400 hover:text-blue-300" title="Export PDF"><Printer size={20}/></button>
                 <button onClick={handleManualSave} className="p-2 rounded hover:bg-white/10 border border-transparent hover:border-white/10 transition-all" title="Save Project">
                     {saveStatus === 'saved' ? <Check size={20} className="text-green-400"/> : saveStatus === 'saving' ? <Loader2 size={20} className="animate-spin"/> : <Save size={20}/>}
                 </button>
                 <button onClick={handleUndo} disabled={historyStack.past.length === 0} className="p-2 rounded hover:bg-white/10 border border-transparent hover:border-white/10 transition-all disabled:opacity-30 disabled:hover:bg-transparent" title="Undo (Ctrl+Z)"><Undo size={18}/></button>
                 <button onClick={handleRedo} disabled={historyStack.future.length === 0} className="p-2 rounded hover:bg-white/10 border border-transparent hover:border-white/10 transition-all disabled:opacity-30 disabled:hover:bg-transparent" title="Redo (Ctrl+Shift+Z)"><Redo size={18}/></button>
-                <button onClick={() => setShowHistory(true)} className="p-2 rounded hover:bg-white/10 border border-transparent hover:border-white/10 transition-all" title="History"><History size={20}/></button>
-                <button onClick={() => setShowSavedScenes(true)} className="p-2 rounded hover:bg-white/10 border border-transparent hover:border-white/10 transition-all" title="Saved Scenes"><Bookmark size={20}/></button>
-                <button onClick={() => setShowResources(true)} className="p-2 rounded hover:bg-white/10 border border-transparent hover:border-white/10 transition-all text-green-400 hover:text-green-300" title="External Resources"><LinkIcon size={20}/></button>
+                <button onClick={() => setShowHistory(true)} className="hidden 2xl:flex p-2 rounded hover:bg-white/10 border border-transparent hover:border-white/10 transition-all" title="History"><History size={20}/></button>
+                <button onClick={() => setShowSavedScenes(true)} className="hidden 2xl:flex p-2 rounded hover:bg-white/10 border border-transparent hover:border-white/10 transition-all" title="Saved Scenes"><Bookmark size={20}/></button>
+                <button onClick={() => setShowResources(true)} className="hidden 2xl:flex p-2 rounded hover:bg-white/10 border border-transparent hover:border-white/10 transition-all text-green-400 hover:text-green-300" title="External Resources"><LinkIcon size={20}/></button>
                 <button 
                   onClick={() => { setShowSettings(true); setSettingsTab('billing'); }} 
                   className={`p-2 rounded border transition-all ${
@@ -6572,24 +7045,33 @@ ${JSON.stringify(simplifiedBatch, null, 2)}
                           Google Gemini API Key Required
                         </h3>
                         <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                          Vercel / Standalone Deployment
+                          Free Setup &amp; Privacy First
                         </span>
                       </div>
                       <p className="text-xs text-gray-300 mt-1 max-w-2xl leading-relaxed">
-                        To generate storyboards, scene prompts, and visuals on your Vercel deployment, paste your Google Gemini API key below. It will be saved securely in your browser's local storage and used immediately.
+                        To generate storyboards, scene prompts, and screenplays, paste your free Google Gemini API key below. It is saved privately in your browser's local storage and connects directly to Google AI with zero middleman servers. Prefer zero keys? Click <strong className="text-pink-300">Pollinations Connect</strong> in the top header.
                       </p>
                     </div>
                   </div>
 
-                  <a 
-                    href="https://aistudio.google.com/app/apikey" 
-                    target="_blank" 
-                    rel="noopener noreferrer" 
-                    className="self-start lg:self-center text-xs text-blue-300 hover:text-white bg-blue-500/20 hover:bg-blue-500/30 px-3 py-1.5 rounded-lg border border-blue-400/30 flex items-center gap-1.5 transition-colors shrink-0 font-medium"
-                  >
-                    <span>Get a free API Key</span>
-                    <ExternalLink size={12} />
-                  </a>
+                  <div className="flex items-center gap-2 self-start lg:self-center shrink-0">
+                    <button 
+                      onClick={() => { setManualSection('providers'); setShowManual(true); }}
+                      className="text-xs text-cyan-300 hover:text-white bg-cyan-500/10 hover:bg-cyan-500/20 px-3 py-1.5 rounded-lg border border-cyan-400/30 flex items-center gap-1.5 transition-colors font-medium"
+                    >
+                      <BookOpen size={13} />
+                      <span>Setup Guide</span>
+                    </button>
+                    <a 
+                      href="https://aistudio.google.com/app/apikey" 
+                      target="_blank" 
+                      rel="noopener noreferrer" 
+                      className="text-xs text-blue-300 hover:text-white bg-blue-500/20 hover:bg-blue-500/30 px-3 py-1.5 rounded-lg border border-blue-400/30 flex items-center gap-1.5 transition-colors font-medium"
+                    >
+                      <span>Get Free Key</span>
+                      <ExternalLink size={12} />
+                    </a>
+                  </div>
                 </div>
 
                 {/* Inline Quick Key Input Form */}
@@ -6636,12 +7118,12 @@ ${JSON.stringify(simplifiedBatch, null, 2)}
                   <button
                     onClick={() => {
                       setShowSettings(true);
-                      setSettingsTab('billing');
+                      setSettingsTab('config');
                     }}
                     className="px-3.5 py-2.5 bg-white/5 hover:bg-white/10 text-gray-300 hover:text-white border border-white/10 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 shrink-0"
                     title="Open Full API Settings"
                   >
-                    <Settings size={14} /> Full Settings
+                    <Settings size={14} /> Settings
                   </button>
                 </div>
 
@@ -6656,65 +7138,57 @@ ${JSON.stringify(simplifiedBatch, null, 2)}
 
             <div className={`md:col-span-4 flex flex-col gap-4 ${mobileActiveTab === 'editor' ? 'flex' : 'hidden md:flex'}`}>
                 <div className="bg-[#121212] border border-white/10 rounded-xl p-1 flex flex-col shadow-2xl relative group shrink-0">
-                    <div className="bg-white/5 px-4 py-3 rounded-t-lg flex justify-between items-center border-b border-white/5">
-                        <label className="text-sm font-bold text-gray-300 uppercase tracking-wider flex items-center gap-2"> <FileText size={16} className="text-blue-500"/> Script / Lyrics </label>
+                    <div className="bg-white/5 px-4 py-2.5 rounded-t-lg flex flex-wrap justify-between items-center gap-2 border-b border-white/5">
+                        <label className="text-xs font-bold text-gray-300 uppercase tracking-wider flex items-center gap-1.5"> 
+                            <FileText size={15} className="text-blue-500"/> Script / Lyrics / SRT / LRC
+                        </label>
                         <div className="flex items-center gap-2">
-                          <button 
-                            type="button"
-                            onClick={toggleSpeechDictation} 
-                            className={`text-[10px] px-2.5 py-1 rounded-lg border flex gap-1.5 items-center transition-all font-medium ${isListeningSpeech ? 'bg-red-950/90 text-red-300 border-red-500 animate-pulse shadow-md shadow-red-900/30' : 'bg-white/5 text-gray-300 hover:text-white border-white/10 hover:bg-white/10'}`}
-                            title={isListeningSpeech ? "Stop Speech Transcription" : "Transcribe live mic / audio input using Web Speech API"}
-                          >
-                            <Mic size={12} className={isListeningSpeech ? 'text-red-400 fill-red-400' : 'text-gray-400'}/>
-                            <span>{isListeningSpeech ? 'Listening...' : 'Transcribe'}</span>
-                          </button>
-                          <button 
-                            type="button"
-                            onClick={handleAlignLyricsToAudio} 
-                            disabled={!audioFile || audioDuration === 0}
-                            className="text-[10px] px-2.5 py-1 rounded-lg bg-white/5 text-gray-300 hover:text-white border border-white/10 hover:bg-white/10 flex gap-1.5 items-center transition-colors disabled:opacity-40 font-medium"
-                            title="Auto-align lyric stanzas to detected Web Audio beats & scene boundaries"
-                          >
-                            <Wand2 size={12} className="text-emerald-400"/>
-                            <span>Align to Audio</span>
-                          </button>
-                          <button 
-                            type="button"
-                            onClick={()=>{const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([lyrics])); a.download='lyrics.txt'; a.click();}} 
-                            className="text-[10px] px-2.5 py-1 rounded-lg bg-white/5 text-gray-400 hover:text-white border border-white/10 hover:bg-white/10 flex gap-1 items-center transition-colors font-medium"
-                          >
-                            <Save size={12}/>
-                            <span>Save</span>
-                          </button>
+                            <input 
+                                type="file" 
+                                ref={lyricsFileInputRef} 
+                                accept=".lrc,.srt,.txt,.json" 
+                                onChange={handleLyricsFileUpload} 
+                                className="hidden" 
+                            />
+                            <button 
+                                onClick={() => lyricsFileInputRef.current?.click()} 
+                                className="px-2 py-1 text-[11px] font-medium bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/30 rounded flex items-center gap-1 transition-colors"
+                                title="Import an .lrc, .srt, or .txt lyric file"
+                            >
+                                <Upload size={12}/> Import File
+                            </button>
+                            {hasLrcOrSrtTimestamps && (
+                                <button 
+                                    onClick={handleSyncStoryboardFromLrc}
+                                    className="px-2 py-1 text-[11px] font-medium bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 border border-purple-500/30 rounded flex items-center gap-1 transition-colors animate-pulse"
+                                    title="Generate storyboard scenes synced directly to the timestamps in your lyrics"
+                                >
+                                    <Clock size={12}/> Sync Timed Scenes
+                                </button>
+                            )}
+                            <button 
+                                onClick={()=>{
+                                    const a=document.createElement('a'); 
+                                    a.href=URL.createObjectURL(new Blob([lyrics])); 
+                                    a.download=lyrics.includes('-->') ? 'subtitles.srt' : lyrics.includes('[0') ? 'lyrics.lrc' : 'lyrics.txt'; 
+                                    a.click();
+                                }} 
+                                className="text-[11px] text-gray-400 hover:text-white flex gap-1 items-center transition-colors px-1.5 py-1"
+                                title="Save lyrics to file"
+                            >
+                                <Save size={12}/> Save
+                            </button>
                         </div>
                     </div>
-                    <textarea className="w-full bg-[#0a0a0a] rounded-b-lg p-4 text-sm mono-font outline-none resize-none focus:bg-black transition-colors text-gray-300 placeholder-gray-700 custom-scrollbar leading-relaxed" rows={20} placeholder={`[Intro]
-*vinyl crackle*
-[Mood: Excitement/Anticipation]
-[Instrument: Muted Trumpet]
+                    <textarea className="w-full bg-[#0a0a0a] rounded-b-lg p-4 text-sm mono-font outline-none resize-none focus:bg-black transition-colors text-gray-300 placeholder-gray-700 custom-scrollbar leading-relaxed" rows={20} placeholder={`Paste your plain lyrics, LRC ([00:25.00] line), or SRT subtitles here...
 
-[SFX: *A distant train horn*]
+Or click "Import File" above to load an .lrc, .srt, or .txt file directly.
 
-[Sample, a man speaking softly]
-"Le rendez-vous, dans la vieille ville. N'oublie pas, j'y serai."
-[SFX: *old metro brake squeal*]
-
-[Verse 1]
-[Instrument: Theremin Glissando]
-[Vocalist: Male, Vocal Tone: Smoky Baritone]
-I've just been wasting time, since I've said my peace
-I've fallen behind, but I haven't fallen asleep
-I can see that we're still playing strangers here
-The old city. The weeping wall. Let's all go and remember.
-[SFX: *footsteps on concrete*]
-
-[Instrumental Buildup]
-[Instruments: Fender Rhodes, Upright Bass, Viola]
-
-[Sample, a woman talking on the phone]
-"N'oublie pas notre heure, la vieille cité. Je t'attends."
-[Drop]
-[SFX: *digital alarm clock buzz*]`} value={lyrics} onChange={e => setLyrics(e.target.value)} />
+Example:
+[00:00.00] [Intro / Music]
+[00:25.00] When you get everything right
+[00:26.50] Nothing's breaking down
+[00:28.00] Live around in one hand`} value={lyrics} onChange={e => setLyrics(e.target.value)} />
                 </div>
 
                 <div className="bg-[#121212] border border-white/10 rounded-xl p-1 flex flex-col shadow-lg shrink-0">
@@ -6819,9 +7293,9 @@ The old city. The weeping wall. Let's all go and remember.
                     <label className="text-xs font-bold text-gray-300 uppercase tracking-wider mb-3 flex items-center gap-2"><Clapperboard size={14} className="text-red-500"/> Director's Console</label>
                     <div className="flex flex-col gap-3 shrink-0">
                         <button onClick={handleAudioIntelligence} disabled={loading || !audioFile} className="w-full px-4 py-3 rounded-xl bg-[#1a1a1a] border border-white/10 hover:bg-white/5 text-gray-300 font-bold text-xs uppercase tracking-wide transition-all flex items-center justify-center gap-2 hover:text-white disabled:opacity-50 relative">
-                            <Wand2 size={16} className="text-emerald-400"/>
+                            <Wand2 size={16} className="text-green-400"/>
                             Audio Intelligence
-                            <span className="absolute top-1 right-1 text-[8px] bg-emerald-950/70 text-emerald-300 px-1.5 py-0.5 rounded-full border border-emerald-500/40 font-mono">Web Audio + AI</span>
+                            <span className="absolute top-1 right-1 text-[8px] bg-blue-900/50 text-blue-300 px-1.5 py-0.5 rounded-full border border-blue-500/30">Gemini Exclusive</span>
                         </button>
                         
                         <button onClick={handleGenerate} disabled={loading} className="w-full py-4 rounded-xl font-bold text-white shadow-lg shadow-blue-900/20 bg-gradient-to-r from-blue-700 to-indigo-800 hover:from-blue-600 hover:to-indigo-700 transition-all flex items-center justify-center gap-3 uppercase tracking-wide disabled:opacity-50">
@@ -7087,7 +7561,7 @@ The old city. The weeping wall. Let's all go and remember.
                                         <span>Storyboard</span>
                                     </h2> 
                                     
-                                    {/* View Mode Switcher: Cards vs Multi-Track Studio */}
+                                    {/* View Mode Switcher: Cards vs Shot Log vs Multi-Track Studio */}
                                     <div className="flex items-center bg-black/60 p-0.5 rounded-xl border border-white/15 gap-0.5 shadow-inner">
                                         <button
                                             onClick={() => setStoryboardViewMode('cards')}
@@ -7096,6 +7570,17 @@ The old city. The weeping wall. Let's all go and remember.
                                         >
                                             <LayoutGrid size={13} />
                                             <span>Cards</span>
+                                        </button>
+                                        <button
+                                            onClick={() => setStoryboardViewMode('shotlog')}
+                                            className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition-all ${storyboardViewMode === 'shotlog' ? 'bg-gradient-to-r from-amber-600 to-orange-600 text-white shadow' : 'text-gray-400 hover:text-white'}`}
+                                            title="Shot Log: Audit generated image references alongside applied color grades for aesthetic consistency"
+                                        >
+                                            <Palette size={13} className={storyboardViewMode === 'shotlog' ? 'text-amber-100' : 'text-amber-400'} />
+                                            <span>Shot Log</span>
+                                            <span className={`text-[9px] px-1.5 py-0.2 rounded font-mono border ${storyboardViewMode === 'shotlog' ? 'bg-black/25 text-amber-100 border-amber-200/30' : 'bg-amber-500/15 text-amber-300 border-amber-500/30'}`}>
+                                                {storyboard.filter(s => s.generatedImage).length}/{storyboard.length}
+                                            </span>
                                         </button>
                                         <button
                                             onClick={() => {
@@ -7311,6 +7796,36 @@ The old city. The weeping wall. Let's all go and remember.
                                 onNotification={(msg) => setNotification(msg)}
                                 previewMode={animaticPreviewMode}
                                 onPreviewModeChange={setAnimaticPreviewMode}
+                            />
+                        ) : storyboardViewMode === 'shotlog' ? (
+                            <ShotLogView
+                                storyboard={storyboard}
+                                visualRefs={visualRefs}
+                                selectedStyle={selectedStyle}
+                                projectName={projectName}
+                                generatingImageIndex={(() => {
+                                    const activeKey = Object.keys(imageGenerationLoading).find(k => imageGenerationLoading[Number(k)]);
+                                    return activeKey !== undefined ? Number(activeKey) : null;
+                                })()}
+                                onUpdateStoryboard={handleApplyColorGradeUpdate}
+                                onOpenColorGradeForScene={(idx) => {
+                                    setColorGradeFocusSceneIndex(idx);
+                                    setShowColorGradeModal(true);
+                                }}
+                                onGenerateImage={(idx) => {
+                                    const target = storyboard[idx];
+                                    if (target) {
+                                        handleGenerateImage(idx, target.imagePrompt);
+                                    }
+                                }}
+                                onJumpToSceneCard={(idx) => {
+                                    setStoryboardViewMode('cards');
+                                    setTimeout(() => jumpToScene(idx), 60);
+                                }}
+                                onNotification={(msg) => {
+                                    setNotification(msg);
+                                    setTimeout(() => setNotification(null), 3500);
+                                }}
                             />
                         ) : (
                             <>
@@ -8291,44 +8806,83 @@ The old city. The weeping wall. Let's all go and remember.
                             <div className="bg-[#1a1a1a] p-4 rounded-lg border border-white/10">
                                 <h4 className="font-bold text-gray-200 mb-3 text-sm flex items-center gap-2"><Terminal size={14}/> Prompt Generation AI</h4>
                                 <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-4">
-                                    <button onClick={()=>{setProvider('gemini'); try{localStorage.setItem('audioarc_selected_provider','gemini')}catch{}}} className={`px-2 py-2 rounded-lg border text-[10px] font-bold transition-colors flex items-center justify-center gap-1 ${provider === 'gemini' ? 'bg-blue-900/40 border-blue-500/50 text-blue-300' : 'border-white/10 bg-black/20 hover:bg-white/10'}`}><Sparkles size={12}/> Gemini</button>
-                                    <button onClick={()=>{setProvider('openai'); try{localStorage.setItem('audioarc_selected_provider','openai')}catch{}}} className={`px-2 py-2 rounded-lg border text-[10px] font-bold transition-colors flex items-center justify-center gap-1 ${provider === 'openai' ? 'bg-emerald-900/40 border-emerald-500/50 text-emerald-300' : 'border-white/10 bg-black/20 hover:bg-white/10'}`}><Bot size={12}/> OpenAI</button>
-                                    <button onClick={()=>{setProvider('ollama'); try{localStorage.setItem('audioarc_selected_provider','ollama')}catch{}}} className={`px-2 py-2 rounded-lg border text-[10px] font-bold transition-colors flex items-center justify-center gap-1 ${provider === 'ollama' ? 'bg-orange-900/40 border-orange-500/50 text-orange-300' : 'border-white/10 bg-black/20 hover:bg-white/10'}`}><MonitorIcon size={12}/> Ollama</button>
-                                    <button onClick={()=>{setProvider('lmstudio'); try{localStorage.setItem('audioarc_selected_provider','lmstudio')}catch{}}} className={`px-2 py-2 rounded-lg border text-[10px] font-bold transition-colors flex items-center justify-center gap-1 ${provider === 'lmstudio' ? 'bg-purple-900/40 border-purple-500/50 text-purple-300' : 'border-white/10 bg-black/20 hover:bg-white/10'}`}><Cpu size={12}/> LM Studio</button>
-                                    <button onClick={()=>{setProvider('openrouter'); try{localStorage.setItem('audioarc_selected_provider','openrouter')}catch{}}} className={`px-2 py-2 rounded-lg border text-[10px] font-bold transition-colors flex items-center justify-center gap-1 ${provider === 'openrouter' ? 'bg-green-900/40 border-green-500/50 text-green-300' : 'border-white/10 bg-black/20 hover:bg-white/10'}`}><Cloud size={12}/> OpenRouter</button>
-                                    <button onClick={()=>{setProvider('pollinations'); try{localStorage.setItem('audioarc_selected_provider','pollinations')}catch{}}} className={`px-2 py-2 rounded-lg border text-[10px] font-bold transition-colors flex items-center justify-center gap-1 ${provider === 'pollinations' ? 'bg-pink-900/40 border-pink-500/50 text-pink-300' : 'border-white/10 bg-black/20 hover:bg-white/10'}`}><Zap size={12}/> Pollinations</button>
+                                    <button onClick={()=>setProvider('gemini')} className={`px-2 py-2 rounded-lg border text-[10px] font-bold transition-colors flex items-center justify-center gap-1 ${provider === 'gemini' ? 'bg-blue-900/40 border-blue-500/50 text-blue-300' : 'border-white/10 bg-black/20 hover:bg-white/10'}`}><Sparkles size={12}/> Gemini</button>
+                                    <button onClick={()=>setProvider('openai')} className={`px-2 py-2 rounded-lg border text-[10px] font-bold transition-colors flex items-center justify-center gap-1 ${provider === 'openai' ? 'bg-emerald-900/40 border-emerald-500/50 text-emerald-300' : 'border-white/10 bg-black/20 hover:bg-white/10'}`}><Bot size={12}/> OpenAI</button>
+                                    <button onClick={()=>setProvider('ollama')} className={`px-2 py-2 rounded-lg border text-[10px] font-bold transition-colors flex items-center justify-center gap-1 ${provider === 'ollama' ? 'bg-orange-900/40 border-orange-500/50 text-orange-300' : 'border-white/10 bg-black/20 hover:bg-white/10'}`}><MonitorIcon size={12}/> Ollama</button>
+                                    <button onClick={()=>setProvider('lmstudio')} className={`px-2 py-2 rounded-lg border text-[10px] font-bold transition-colors flex items-center justify-center gap-1 ${provider === 'lmstudio' ? 'bg-purple-900/40 border-purple-500/50 text-purple-300' : 'border-white/10 bg-black/20 hover:bg-white/10'}`}><Cpu size={12}/> LM Studio</button>
+                                    <button onClick={()=>setProvider('openrouter')} className={`px-2 py-2 rounded-lg border text-[10px] font-bold transition-colors flex items-center justify-center gap-1 ${provider === 'openrouter' ? 'bg-green-900/40 border-green-500/50 text-green-300' : 'border-white/10 bg-black/20 hover:bg-white/10'}`}><Cloud size={12}/> OpenRouter</button>
+                                    <button onClick={()=>setProvider('pollinations')} className={`px-2 py-2 rounded-lg border text-[10px] font-bold transition-colors flex items-center justify-center gap-1 ${provider === 'pollinations' ? 'bg-pink-900/40 border-pink-500/50 text-pink-300' : 'border-white/10 bg-black/20 hover:bg-white/10'}`}><Zap size={12}/> Pollinations</button>
                                 </div>
                                 
                                 {provider === 'gemini' && (
                                   <div className="space-y-4">
-                                    <div className="p-3 bg-blue-950/30 border border-blue-500/30 rounded-xl flex items-center justify-between">
-                                      <div className="flex items-center gap-2.5">
-                                        <Sparkles size={16} className="text-blue-400 shrink-0" />
-                                        <div>
-                                          <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                                            <span>Full-Stack Server Gemini API</span>
-                                            <span className="text-[9px] bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.5 rounded font-mono">Server Ready</span>
-                                          </div>
-                                          <p className="text-[11px] text-gray-400 mt-0.5">
-                                            Model calls are executed via server-side endpoints (/api/gemini/*). Key is managed in Settings &gt; Secrets.
-                                          </p>
+                                    <div className="p-3.5 rounded-xl bg-blue-950/30 border border-blue-500/30 space-y-2.5">
+                                      <div className="flex items-center justify-between">
+                                        <div className="flex items-center gap-2">
+                                          <Sparkles size={16} className="text-blue-400 shrink-0" />
+                                          <label className="text-xs font-bold text-white">Google Gemini API Key</label>
                                         </div>
+                                        <a 
+                                          href="https://aistudio.google.com/app/apikey" 
+                                          target="_blank" 
+                                          rel="noopener noreferrer" 
+                                          className="text-[10px] text-blue-300 hover:text-white bg-blue-500/20 hover:bg-blue-500/30 px-2 py-0.5 rounded border border-blue-400/30 flex items-center gap-1 transition-colors"
+                                        >
+                                          <span>Get Free Key</span>
+                                          <ExternalLink size={10} />
+                                        </a>
+                                      </div>
+                                      
+                                      <div className="relative">
+                                        <input 
+                                          type={showGeminiKeySecret ? "text" : "password"}
+                                          placeholder="AIzaSy..."
+                                          value={geminiApiKey}
+                                          onChange={(e) => handleUpdateGeminiKey(e.target.value)}
+                                          className="w-full bg-black/60 border border-white/15 rounded-lg px-3 py-2 text-sm font-mono text-white placeholder-gray-500 outline-none focus:border-blue-400/70 focus:ring-1 focus:ring-blue-400 transition-all pr-10"
+                                        />
+                                        <button 
+                                          type="button" 
+                                          onClick={() => setShowGeminiKeySecret(!showGeminiKeySecret)} 
+                                          className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white transition-colors"
+                                          title={showGeminiKeySecret ? "Hide key" : "Show key"}
+                                        >
+                                          {showGeminiKeySecret ? <EyeOff size={14} /> : <Eye size={14} />}
+                                        </button>
+                                      </div>
+
+                                      <div className="flex items-center justify-between pt-1">
+                                        <span className="text-[11px] text-gray-400">Saved securely in your browser. (Or use Pollinations for 1-click login without keys.)</span>
+                                        <button 
+                                          type="button"
+                                          onClick={() => handleTestConnection('gemini')}
+                                          disabled={testStatuses.gemini === 'testing'}
+                                          className="px-3 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white shadow-sm transition-all shrink-0"
+                                        >
+                                          {testStatuses.gemini === 'testing' ? (
+                                            <><Loader2 size={12} className="animate-spin" /> Verifying...</>
+                                          ) : testStatuses.gemini === 'ok' ? (
+                                            <><Check size={12} className="text-emerald-300" /> Verified</>
+                                          ) : testStatuses.gemini === 'error' ? (
+                                            <><X size={12} className="text-red-300" /> Failed</>
+                                          ) : (
+                                            <><Zap size={12} /> Test Key</>
+                                          )}
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center justify-between p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-xs">
+                                      <div className="flex items-center gap-2 text-blue-200">
+                                        <BookOpen size={15} className="text-blue-400 shrink-0" />
+                                        <span>Need help getting a free Gemini API key or syncing lyrics?</span>
                                       </div>
                                       <button 
                                         type="button"
-                                        onClick={() => handleTestConnection('gemini')}
-                                        disabled={testStatuses.gemini === 'testing'}
-                                        className="px-3 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white shadow-sm transition-all shrink-0"
+                                        onClick={() => { setShowSettings(false); setManualSection('providers'); setShowManual(true); }}
+                                        className="text-cyan-400 hover:text-cyan-300 font-bold text-[11px] underline shrink-0 ml-2"
                                       >
-                                        {testStatuses.gemini === 'testing' ? (
-                                          <><Loader2 size={12} className="animate-spin" /> Verifying...</>
-                                        ) : testStatuses.gemini === 'ok' ? (
-                                          <><Check size={12} className="text-emerald-300" /> Verified</>
-                                        ) : testStatuses.gemini === 'error' ? (
-                                          <><X size={12} className="text-red-300" /> Failed</>
-                                        ) : (
-                                          <><Zap size={12} /> Test Server</>
-                                        )}
+                                        Open Setup Guide
                                       </button>
                                     </div>
                                     {testStatuses.gemini === 'ok' && (
@@ -8345,7 +8899,7 @@ The old city. The weeping wall. Let's all go and remember.
                                         <div className="flex-1">
                                             <div className="flex justify-between items-center mb-1">
                                                 <label className="text-xs font-bold text-gray-400">Main Model (for Storyboard & Script)</label>
-                                                <span className="text-[10px] text-blue-400 font-semibold">Gemini 3 Series</span>
+                                                <span className="text-[10px] text-blue-400 font-semibold">Gemini 4 &amp; 3.1 Series</span>
                                             </div>
                                             <select value={geminiMainModel} onChange={e=>setGeminiMainModel(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded p-2 text-sm outline-none focus:border-white/30 transition-colors">
                                                 {AI_MODELS.main.map(m => (
@@ -8365,7 +8919,7 @@ The old city. The weeping wall. Let's all go and remember.
                                             ))}
                                         </select>
                                         <p className="text-[11px] text-gray-500 mt-1.5">
-                                            💡 Use <strong>gemini-3.1-flash-lite</strong> for rapid, lowest-cost background analysis, or <strong>gemini-3.8-flash</strong> for standard speed.
+                                            💡 Use <strong>gemini-3.1-flash-lite</strong> for rapid, free-tier friendly audio & background analysis, or <strong>gemini-4-hydrogen</strong> for balanced speed.
                                         </p>
                                     </div>
                                     <div className="flex items-center justify-between pt-2">
@@ -8482,8 +9036,15 @@ The old city. The weeping wall. Let's all go and remember.
                                     </div>
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                         <div>
-                                            <label className="block text-xs font-bold text-gray-400 mb-1">API Key (Optional)</label>
-                                            <input type="password" placeholder="Optional key for higher limits" value={pollinationsApiKey} onChange={e=>setPollinationsApiKey(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded p-2 text-sm outline-none focus:border-white/30 transition-colors"/>
+                                            <label className="block text-xs font-bold text-gray-400 mb-1">API Key (Optional / Pollinations Pay)</label>
+                                            <input type="password" placeholder="Optional sk_... key" value={pollinationsApiKey} onChange={e=>{
+                                                const v = e.target.value;
+                                                setPollinationsApiKey(v);
+                                                try { localStorage.setItem('audioarc_pollinations_key', v); } catch {}
+                                            }} className="w-full bg-black/40 border border-white/10 rounded p-2 text-sm outline-none focus:border-white/30 transition-colors"/>
+                                            <p className="text-[10px] text-gray-400 mt-1">
+                                                Zero configuration needed for free models. Click <strong>Connect</strong> in the top header for 1-click GitHub access to Gemini & paid models.
+                                            </p>
                                         </div>
                                         <div>
                                             <div className="flex justify-between items-center mb-1">
@@ -10238,21 +10799,97 @@ The old city. The weeping wall. Let's all go and remember.
 
       {showCharacterCreator && (
         <div className="fixed inset-0 z-[101] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in" onClick={() => setShowCharacterCreator(false)}>
-          <form onSubmit={handleSaveCharacter} className="bg-[#1a1a1a] border border-teal-500/30 rounded-xl shadow-2xl max-w-md w-full p-6" onClick={e => e.stopPropagation()}>
-            <h3 className="text-xl font-bold text-white mb-6 flex items-center gap-2"><UserPlus size={20} className="text-teal-400"/> Character Continuity</h3>
+          <form onSubmit={handleSaveCharacter} className="bg-[#1a1a1a] border border-teal-500/30 rounded-xl shadow-2xl max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto custom-scrollbar" onClick={e => e.stopPropagation()}>
+            <h3 className="text-xl font-bold text-white mb-5 flex items-center gap-2"><UserPlus size={20} className="text-teal-400"/> Character Continuity Studio</h3>
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Character Name</label>
-                <input type="text" value={characterModalName} onChange={e => setCharacterModalName(e.target.value)} placeholder="e.g., 'The Protagonist'" className="w-full bg-black/40 border border-white/10 rounded p-2 text-sm outline-none focus:border-teal-500/50" required />
+                <label className="block text-xs font-bold text-gray-400 uppercase mb-1">Character Name</label>
+                <input type="text" value={characterModalName} onChange={e => setCharacterModalName(e.target.value)} placeholder="e.g., 'Elena - Cyber Detective'" className="w-full bg-black/40 border border-white/10 rounded p-2 text-sm outline-none focus:border-teal-500/50" required />
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-500 uppercase mb-1 flex justify-between">Visual Description <button type="button" onClick={handleAutoDescribeCharacter} disabled={isAutoDescribing || !characterModalName} className="text-[10px] text-teal-400 hover:text-teal-300 disabled:opacity-50 flex items-center gap-1">{isAutoDescribing ? <Loader2 size={10} className="animate-spin"/> : <Sparkles size={10}/>} Generate Bio</button></label>
-                <textarea value={characterModalDesc} onChange={e => setCharacterModalDesc(e.target.value)} placeholder="Describe their appearance, clothing, and features..." className="w-full bg-black/40 border border-white/10 rounded p-2 text-sm outline-none focus:border-teal-500/50 h-32 resize-none" />
+                <label className="block text-xs font-bold text-gray-400 uppercase mb-1 flex justify-between">Visual Description <button type="button" onClick={handleAutoDescribeCharacter} disabled={isAutoDescribing || !characterModalName} className="text-[10px] text-teal-400 hover:text-teal-300 disabled:opacity-50 flex items-center gap-1">{isAutoDescribing ? <Loader2 size={10} className="animate-spin"/> : <Sparkles size={10}/>} Generate Bio</button></label>
+                <textarea value={characterModalDesc} onChange={e => setCharacterModalDesc(e.target.value)} placeholder="Describe their appearance, age, hair, eye color, wardrobe, and distinctive features for consistent visuals..." className="w-full bg-black/40 border border-white/10 rounded p-2 text-sm outline-none focus:border-teal-500/50 h-24 resize-none custom-scrollbar" />
+              </div>
+
+              {/* Character Portrait & Visual Generator */}
+              <div className="bg-black/30 border border-white/10 rounded-xl p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-gray-300 uppercase tracking-wide flex items-center gap-1.5">
+                    <ImageIcon size={14} className="text-cyan-400"/> Visual Portrait Reference
+                  </label>
+                  <span className="text-[10px] text-gray-500">Pollinations & Perchance AI</span>
+                </div>
+
+                <div className="flex gap-4 items-center">
+                  <div className="w-24 h-24 rounded-lg border border-white/10 bg-black/50 overflow-hidden shrink-0 flex items-center justify-center relative group">
+                    {characterModalImage ? (
+                      <>
+                        <img src={characterModalImage} alt="Portrait" className="w-full h-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => setCharacterModalImage('')}
+                          className="absolute top-1 right-1 bg-red-600/80 hover:bg-red-600 text-white rounded p-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
+                          title="Remove image"
+                        >
+                          <X size={12} />
+                        </button>
+                      </>
+                    ) : (
+                      <div className="flex flex-col items-center justify-center text-gray-600 gap-1 p-2 text-center">
+                        <User size={28} className="opacity-40" />
+                        <span className="text-[8px] uppercase tracking-tighter opacity-50">No Portrait</span>
+                      </div>
+                    )}
+                    {isGeneratingCharacterPortrait && (
+                      <div className="absolute inset-0 bg-black/70 flex flex-col items-center justify-center gap-1.5 text-white text-[9px]">
+                        <Loader2 size={16} className="animate-spin text-cyan-400" />
+                        <span>Generating...</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex-1 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleGenerateCharacterPortrait('pollinations')}
+                        disabled={isGeneratingCharacterPortrait || (!characterModalName && !characterModalDesc)}
+                        className="flex-1 py-1.5 px-3 rounded-lg bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md disabled:opacity-40 transition-all"
+                        title="Generate free instant portrait via Pollinations.ai"
+                      >
+                        {isGeneratingCharacterPortrait ? <Loader2 size={12} className="animate-spin"/> : <Sparkles size={12}/>}
+                        {characterModalImage ? 'Reroll via Pollinations' : 'Generate via Pollinations'}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleGenerateCharacterPortrait('perchance')}
+                        disabled={!characterModalName && !characterModalDesc}
+                        className="flex-1 py-1.5 px-3 rounded-lg bg-purple-900/30 border border-purple-500/40 hover:bg-purple-900/50 text-purple-300 text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-40 transition-colors"
+                        title="Open character concept in Perchance AI Text-to-Image Generator"
+                      >
+                        <Sparkles size={12} className="text-purple-400"/>
+                        Open in Perchance AI
+                      </button>
+
+                      <label className="py-1.5 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors shrink-0">
+                        <Upload size={12}/>
+                        <span>Upload</span>
+                        <input type="file" accept="image/*" onChange={handleCharacterImageUpload} className="hidden" />
+                      </label>
+                    </div>
+                    <p className="text-[10px] text-gray-500 leading-tight">
+                      Generates character reference portraits that automatically link to your storyboard scenes and Master Production Bible PDF.
+                    </p>
+                  </div>
+                </div>
               </div>
             </div>
-            <div className="flex justify-end gap-3 mt-8">
-              <button type="button" onClick={() => setShowCharacterCreator(false)} className="px-6 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-white font-bold transition-colors">Cancel</button>
-              <button type="submit" className="px-6 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold transition-colors">Save Character</button>
+            <div className="flex justify-end gap-3 mt-6">
+              <button type="button" onClick={() => { setShowCharacterCreator(false); setCharacterModalImage(''); }} className="px-5 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-white font-bold text-sm transition-colors">Cancel</button>
+              <button type="submit" className="px-5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm transition-colors">Save Character</button>
             </div>
           </form>
         </div>
@@ -10517,12 +11154,12 @@ The old city. The weeping wall. Let's all go and remember.
               
               <div className="flex-1 overflow-y-auto custom-scrollbar p-8">
                 {manualSection === 'core' && (
-                  <div className="space-y-12 animate-in slide-in-from-bottom-4 duration-500">
+                  <div className="space-y-10 animate-in slide-in-from-bottom-4 duration-500">
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                       <div className="bg-white/5 border border-white/10 p-6 rounded-xl relative overflow-hidden group">
                         <div className="absolute top-0 right-0 p-4 text-4xl font-black text-white/5 group-hover:text-cyan-500/10 transition-colors">01</div>
-                        <h3 className="text-cyan-400 font-bold mb-4 flex items-center gap-2">1. Input Lyrics</h3>
-                        <p className="text-gray-400 text-sm leading-relaxed">Paste your song lyrics or script into the left panel. This forms the backbone of your storyboard.</p>
+                        <h3 className="text-cyan-400 font-bold mb-4 flex items-center gap-2">1. Input Lyrics or Import</h3>
+                        <p className="text-gray-400 text-sm leading-relaxed">Paste your song lyrics directly into the left panel, or click <strong>Import File</strong> to load an existing <code className="text-cyan-300 font-mono text-xs">.lrc</code>, <code className="text-cyan-300 font-mono text-xs">.srt</code>, or text file.</p>
                       </div>
                       <div className="bg-white/5 border border-white/10 p-6 rounded-xl relative overflow-hidden group">
                         <div className="absolute top-0 right-0 p-4 text-4xl font-black text-white/5 group-hover:text-cyan-500/10 transition-colors">02</div>
@@ -10531,19 +11168,28 @@ The old city. The weeping wall. Let's all go and remember.
                       </div>
                       <div className="bg-white/5 border border-white/10 p-6 rounded-xl relative overflow-hidden group">
                         <div className="absolute top-0 right-0 p-4 text-4xl font-black text-white/5 group-hover:text-cyan-500/10 transition-colors">03</div>
-                        <h3 className="text-cyan-400 font-bold mb-4 flex items-center gap-2">3. Generate</h3>
-                        <p className="text-gray-400 text-sm leading-relaxed">Click "Generate Storyboard" to create a scene-by-scene breakdown with detailed prompts and previews.</p>
+                        <h3 className="text-cyan-400 font-bold mb-4 flex items-center gap-2">3. Generate Storyboard</h3>
+                        <p className="text-gray-400 text-sm leading-relaxed">Click "Generate Storyboard" (or "Sync Timed Scenes" for timestamped LRC/SRT) to create an instant scene-by-scene breakdown with detailed prompts and previews.</p>
                       </div>
                     </div>
                     
-                    <div className="bg-cyan-500/5 border border-cyan-500/20 p-6 rounded-xl">
-                      <h4 className="text-cyan-400 font-bold mb-2 uppercase text-xs tracking-widest">Pro Tip</h4>
-                      <p className="text-gray-300 text-sm italic">"The more descriptive your Narrative Summary, the more cohesive the AI's vision will be across the entire project."</p>
+                    <div className="p-5 bg-gradient-to-r from-cyan-950/40 to-blue-950/30 border border-cyan-500/20 rounded-xl space-y-2">
+                      <h4 className="text-cyan-400 font-bold flex items-center gap-2 text-sm"><FileText size={16}/> Synchronized Lyrics &amp; Subtitle Import (.LRC / .SRT)</h4>
+                      <p className="text-gray-300 text-xs leading-relaxed">
+                        If you have a timed lyric sheet or subtitle file, click <strong>Import File</strong> at the top of the Script panel. Once loaded, click <strong>Sync Timed Scenes</strong> to automatically create storyboard scenes locked to the exact start and end timestamps from the file.
+                      </p>
                     </div>
 
-                    <div className="bg-purple-500/5 border border-purple-500/20 p-6 rounded-xl">
-                      <h4 className="text-purple-400 font-bold mb-2 uppercase text-xs tracking-widest">Structure Tip</h4>
-                      <p className="text-gray-300 text-sm italic">"Use tags like [Intro], [SFX: *train horn*], or [Instrument: Trumpet] in your lyrics to help the AI understand instrumental sections and sound design cues."</p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="bg-cyan-500/5 border border-cyan-500/20 p-5 rounded-xl">
+                        <h4 className="text-cyan-400 font-bold mb-2 uppercase text-xs tracking-widest">Narrative Tip</h4>
+                        <p className="text-gray-300 text-xs italic">"The more descriptive your Narrative Arc summary, the more cohesive the AI's character, lighting, and camera choices will be across the entire project."</p>
+                      </div>
+
+                      <div className="bg-purple-500/5 border border-purple-500/20 p-5 rounded-xl">
+                        <h4 className="text-purple-400 font-bold mb-2 uppercase text-xs tracking-widest">Structure Tags</h4>
+                        <p className="text-gray-300 text-xs italic">"Use tags like [Intro], [Guitar Solo], [Drop], or [SFX: *distant siren*] in your lyrics to help the AI understand instrumental sections and sound design cues."</p>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -10551,29 +11197,57 @@ The old city. The weeping wall. Let's all go and remember.
                 {manualSection === 'audio' && (
                    <div className="space-y-8 animate-in slide-in-from-bottom-4 duration-500">
                       <div className="flex gap-6 items-start">
-                        <div className="p-4 bg-purple-500/10 border border-purple-500/20 rounded-2xl text-purple-400">
+                        <div className="p-4 bg-purple-500/10 border border-purple-500/20 rounded-2xl text-purple-400 shrink-0">
                           <Mic size={32} />
                         </div>
-                        <div>
-                          <p className="text-gray-300 leading-relaxed mb-6">The Audio Intelligence engine allows you to sync your storyboard perfectly to a music track. It listens for rhythm, energy, and structural changes.</p>
-                          <ul className="space-y-4">
+                        <div className="space-y-4">
+                          <p className="text-gray-300 leading-relaxed text-sm">The Audio Intelligence engine allows you to sync your storyboard perfectly to a music track. It listens for rhythm, energy, and structural changes.</p>
+                          <ul className="space-y-3">
                             <li className="flex gap-3">
                               <div className="mt-1.5 w-1.5 h-1.5 rounded-full bg-purple-500 shrink-0" />
-                              <span className="text-sm text-gray-400"><strong className="text-gray-200">Automatic Timing:</strong> Scenes are automatically sized based on the song's duration and rhythm.</span>
+                              <span className="text-xs text-gray-400"><strong className="text-gray-200">Automatic Timing:</strong> Scenes are automatically sized based on the song's duration and rhythm.</span>
                             </li>
                             <li className="flex gap-3">
                               <div className="mt-1.5 w-1.5 h-1.5 rounded-full bg-purple-500 shrink-0" />
-                              <span className="text-sm text-gray-400"><strong className="text-gray-200">Lyric Sync & .LRC Generation:</strong> The engine syncs lyrics to timestamps and generates standard synchronized <code className="text-purple-300 font-mono text-xs">.lrc</code> files for lyric video visualizers.</span>
+                              <span className="text-xs text-gray-400"><strong className="text-gray-200">Lyric Sync &amp; .LRC Generation:</strong> The engine syncs lyrics to timestamps and generates standard synchronized <code className="text-purple-300 font-mono text-[11px]">.lrc</code> files for lyric video visualizers.</span>
                             </li>
                             <li className="flex gap-3">
                               <div className="mt-1.5 w-1.5 h-1.5 rounded-full bg-purple-500 shrink-0" />
-                              <span className="text-sm text-gray-400"><strong className="text-gray-200">Snap to Beats & Peaks:</strong> Real-time transient audio peak detection detects rhythmic drops and snaps scene cut points right to the beat.</span>
+                              <span className="text-xs text-gray-400"><strong className="text-gray-200">Snap to Beats &amp; Peaks:</strong> Real-time transient audio peak detection detects rhythmic drops and snaps scene cut points right to the beat.</span>
                             </li>
                             <li className="flex gap-3">
                               <div className="mt-1.5 w-1.5 h-1.5 rounded-full bg-purple-500 shrink-0" />
-                              <span className="text-sm text-gray-400"><strong className="text-gray-200">Interactive Visualizer:</strong> Waveform scrubbers and real-time frequency analysis display audio energy as you playback and refine.</span>
+                              <span className="text-xs text-gray-400"><strong className="text-gray-200">Interactive Visualizer:</strong> Waveform scrubbers and real-time frequency analysis display audio energy as you playback and refine.</span>
                             </li>
                           </ul>
+                        </div>
+                      </div>
+
+                      {/* Music Transcription & Whisper Repetition Tips */}
+                      <div className="p-5 rounded-xl bg-purple-950/30 border border-purple-500/30 space-y-3">
+                        <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                          <AlertCircle size={16} className="text-purple-400" />
+                          <span>Audio Transcription &amp; Handling Loud Music Mixes</span>
+                        </h4>
+                        <p className="text-xs text-gray-300 leading-relaxed">
+                          Audio transcription tools like browser Whisper (WASM) are designed primarily for clean spoken dialogue. When applied to songs with loud drums, distorted guitars, heavy basslines, or complex synthesizers (such as energetic rock or electronic songs), the AI Voice Activity Detector can hallucinate or get stuck repeating a phrase endlessly.
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+                          <div className="p-3 bg-black/40 rounded-lg border border-white/5 space-y-1">
+                            <span className="text-[10px] font-bold text-purple-400 uppercase tracking-wider">Method 1 (Best)</span>
+                            <p className="text-xs font-semibold text-white">Import .LRC or .SRT</p>
+                            <p className="text-[11px] text-gray-400 leading-relaxed">Load an existing timestamped lyric file and click <strong>Sync Timed Scenes</strong> for 100% timecode accuracy.</p>
+                          </div>
+                          <div className="p-3 bg-black/40 rounded-lg border border-white/5 space-y-1">
+                            <span className="text-[10px] font-bold text-cyan-400 uppercase tracking-wider">Method 2</span>
+                            <p className="text-xs font-semibold text-white">Paste Plain Lyrics</p>
+                            <p className="text-[11px] text-gray-400 leading-relaxed">Paste lyrics directly and let Gemini analyze verse/chorus structure and calculate balanced scene durations.</p>
+                          </div>
+                          <div className="p-3 bg-black/40 rounded-lg border border-white/5 space-y-1">
+                            <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-wider">Method 3</span>
+                            <p className="text-xs font-semibold text-white">Multimodal Audio</p>
+                            <p className="text-[11px] text-gray-400 leading-relaxed">Upload an audio file directly so the engine detects BPM, energetic drops, and waveform peaks for beat-snapping.</p>
+                          </div>
                         </div>
                       </div>
                    </div>
@@ -10744,37 +11418,115 @@ The old city. The weeping wall. Let's all go and remember.
 
                 {manualSection === 'providers' && (
                    <div className="space-y-8 animate-in slide-in-from-bottom-4 duration-500">
-                      <div className="space-y-6">
-                        <div className="p-4 bg-white/5 border border-white/10 rounded-xl">
-                          <div className="flex justify-between items-start mb-2">
-                            <h4 className="text-sm font-bold text-white">Google Gemini (Recommended)</h4>
-                            <span className="text-[10px] px-2 py-0.5 bg-blue-500/10 text-blue-400 rounded-full border border-blue-500/20 font-bold">Free & Paid Tiers</span>
-                          </div>
-                          <p className="text-xs text-gray-400 mb-4">The primary engine for narrative analysis and prompt generation. Supports free and paid tiers.</p>
-                          <div className="grid grid-cols-2 gap-4">
-                            <div className="p-2 bg-black/20 rounded border border-white/5">
-                                <p className="text-[9px] font-bold text-gray-500 uppercase mb-1">Free Tier</p>
-                                <p className="text-[10px] text-gray-400">Great for experimentation. Subject to rate limits.</p>
+                      {/* Provider 1: Google Gemini */}
+                      <div className="p-6 bg-gradient-to-br from-blue-950/30 to-black/40 border border-blue-500/30 rounded-2xl space-y-5">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
+                          <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-blue-500/20 border border-blue-400/30 flex items-center justify-center text-blue-400 shrink-0">
+                              <Sparkles size={22} />
                             </div>
-                            <div className="p-2 bg-black/20 rounded border border-white/5">
-                                <p className="text-[9px] font-bold text-blue-500 uppercase mb-1">Paid Tier (Pay-as-you-go)</p>
-                                <p className="text-[10px] text-gray-400">Higher rate limits and access to advanced models like Gemini 1.5 Pro.</p>
+                            <div>
+                              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                                Google Gemini <span className="text-xs font-normal text-blue-400">(Recommended)</span>
+                              </h3>
+                              <p className="text-xs text-gray-400">Direct client connection via Google Generative Language API.</p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] px-2.5 py-1 bg-emerald-500/10 text-emerald-400 rounded-full border border-emerald-500/20 font-bold uppercase tracking-wider">100% Free Tier</span>
+                            <a 
+                              href="https://aistudio.google.com/app/apikey" 
+                              target="_blank" 
+                              rel="noopener noreferrer"
+                              className="text-xs text-white bg-blue-600 hover:bg-blue-500 px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition-all shadow-sm shadow-blue-500/30 shrink-0"
+                            >
+                              <span>Get Free Key</span>
+                              <ExternalLink size={12} />
+                            </a>
+                          </div>
+                        </div>
+
+                        {/* Step by Step Guide */}
+                        <div className="space-y-3">
+                          <h4 className="text-xs font-bold text-gray-300 uppercase tracking-wider">How to Connect Your Gemini Key in 3 Steps:</h4>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div className="p-3.5 bg-black/40 rounded-xl border border-white/5 space-y-1">
+                              <span className="text-xs font-bold text-blue-400">Step 1</span>
+                              <p className="text-xs font-semibold text-white">Create a Free Key</p>
+                              <p className="text-[11px] text-gray-400 leading-relaxed">
+                                Go to <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" className="text-cyan-400 underline">Google AI Studio</a>. Sign in with any Google account and click <strong>Create API key</strong>. No credit card or billing setup required.
+                              </p>
+                            </div>
+                            <div className="p-3.5 bg-black/40 rounded-xl border border-white/5 space-y-1">
+                              <span className="text-xs font-bold text-blue-400">Step 2</span>
+                              <p className="text-xs font-semibold text-white">Paste into AudioArc</p>
+                              <p className="text-[11px] text-gray-400 leading-relaxed">
+                                Paste the key (starts with <code className="text-blue-300 font-mono text-[10px]">AIzaSy...</code>) into the top blue banner or open <strong>Settings &gt; Configuration &gt; Gemini</strong>.
+                              </p>
+                            </div>
+                            <div className="p-3.5 bg-black/40 rounded-xl border border-white/5 space-y-1">
+                              <span className="text-xs font-bold text-blue-400">Step 3</span>
+                              <p className="text-xs font-semibold text-white">Save &amp; Verify</p>
+                              <p className="text-[11px] text-gray-400 leading-relaxed">
+                                Click <strong>Save &amp; Connect Key</strong>. AudioArc verifies the key directly with Google. All features—storyboards, screenplay scripts, and prompt styling—unlock immediately.
+                              </p>
                             </div>
                           </div>
                         </div>
-                        <div className="p-4 bg-white/5 border border-white/10 rounded-xl">
-                          <h4 className="text-sm font-bold text-white mb-2">Video Pipelines (Veo / Runway / LTX)</h4>
-                          <p className="text-xs text-gray-400 mb-4">AudioArc generates optimized prompts for the world's leading video models.</p>
-                          <div className="flex gap-2 flex-wrap">
-                            <span className="text-[9px] px-2 py-1 bg-white/5 rounded text-gray-400 border border-white/5">Veo (Google)</span>
-                            <span className="text-[9px] px-2 py-1 bg-white/5 rounded text-gray-400 border border-white/5">Runway Gen-3</span>
-                            <span className="text-[9px] px-2 py-1 bg-white/5 rounded text-gray-400 border border-white/5">Luma Dream Machine</span>
-                            <span className="text-[9px] px-2 py-1 bg-white/5 rounded text-gray-400 border border-white/5">Kling AI</span>
+
+                        {/* Security & Architecture Note */}
+                        <div className="p-3 bg-blue-950/20 border border-blue-500/20 rounded-xl text-xs text-blue-200/90 space-y-1">
+                          <p className="font-bold flex items-center gap-1.5 text-blue-300">
+                            <ShieldCheck size={14} /> 100% Client-Side Privacy &amp; Direct Connection:
+                          </p>
+                          <p className="text-[11px] text-gray-400 leading-relaxed">
+                            Your API key is stored strictly inside your browser's private <code className="text-gray-300 font-mono text-[10px]">localStorage</code>. All requests are sent directly to Google's official Generative Language API endpoint (<code className="text-gray-300 font-mono text-[10px]">generativelanguage.googleapis.com</code>) via HTTPS. No intermediate servers or proxies ever see or log your credentials.
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Provider 2: Pollinations Connect */}
+                      <div className="p-6 bg-gradient-to-br from-pink-950/30 to-black/40 border border-pink-500/30 rounded-2xl space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
+                          <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-pink-500/20 border border-pink-400/30 flex items-center justify-center text-pink-400 shrink-0">
+                              <Zap size={22} />
+                            </div>
+                            <div>
+                              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                                Pollinations.ai <span className="text-xs font-normal text-pink-400">(Zero Keys Needed)</span>
+                              </h3>
+                              <p className="text-xs text-gray-400">1-click GitHub authorization with free text and image generation.</p>
+                            </div>
+                          </div>
+                          <span className="text-[10px] px-2.5 py-1 bg-pink-500/10 text-pink-400 rounded-full border border-pink-500/20 font-bold uppercase tracking-wider">1-Click Connect</span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div className="p-4 bg-black/40 rounded-xl border border-white/5 space-y-2">
+                            <h4 className="text-xs font-bold text-white flex items-center gap-1.5"><Zap size={14} className="text-pink-400"/> 1-Click Login:</h4>
+                            <p className="text-xs text-gray-400 leading-relaxed">
+                              Don't want to create or manage API keys? Click the <strong>Pollinations Connect</strong> button in the top navigation bar to authenticate with GitHub in one click.
+                            </p>
+                          </div>
+                          <div className="p-4 bg-black/40 rounded-xl border border-white/5 space-y-2">
+                            <h4 className="text-xs font-bold text-white flex items-center gap-1.5"><ImageIcon size={14} className="text-pink-400"/> Free Storyboard Visuals:</h4>
+                            <p className="text-xs text-gray-400 leading-relaxed">
+                              Pollinations generates 1280x720 cinematic 16:9 storyboard frames directly for all your scenes without requiring any credit card or token billing.
+                            </p>
                           </div>
                         </div>
-                        <div className="p-4 bg-white/5 border border-white/10 rounded-xl">
-                          <h4 className="text-sm font-bold text-white mb-2">Ollama (Local)</h4>
-                          <p className="text-xs text-gray-400">Run models locally on your own hardware for maximum privacy and zero cost. Requires Ollama to be running on your machine.</p>
+                      </div>
+
+                      {/* Provider 3: Other Pipelines */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="p-4 bg-white/5 border border-white/10 rounded-xl space-y-2">
+                          <h4 className="text-sm font-bold text-white flex items-center gap-2"><Cpu size={16} className="text-orange-400"/> Ollama &amp; LM Studio (Local AI)</h4>
+                          <p className="text-xs text-gray-400 leading-relaxed">Run local LLMs on your own GPU with complete offline privacy and zero cost. Set your local server URL in Settings &gt; Configuration.</p>
+                        </div>
+                        <div className="p-4 bg-white/5 border border-white/10 rounded-xl space-y-2">
+                          <h4 className="text-sm font-bold text-white flex items-center gap-2"><Cloud size={16} className="text-emerald-400"/> OpenRouter &amp; OpenAI</h4>
+                          <p className="text-xs text-gray-400 leading-relaxed">Connect to hundreds of open-source and proprietary models (Claude 3.5 Sonnet, GPT-4o, DeepSeek R1) using custom keys.</p>
                         </div>
                       </div>
                    </div>
@@ -10864,6 +11616,7 @@ The old city. The weeping wall. Let's all go and remember.
 
                   <div className="p-6 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5 max-h-[50vh] overflow-y-auto custom-scrollbar">
                       <button onClick={()=>handleExportProjectZip()} className="export-btn"><FileArchive size={24} className="text-yellow-400"/> Project ZIP</button>
+                      <button onClick={()=>{setShowExport(false); handleExportMasterProductionNotesPDF();}} className="export-btn border-indigo-500/40 bg-indigo-950/25 hover:bg-indigo-900/40 text-indigo-200 font-bold" title="Export complete Master Production Notes PDF including character descriptions, visual style references, full script/lyrics, and detailed scene list"><BookOpen size={24} className="text-indigo-400"/> Master Notes PDF</button>
                       <button onClick={()=>{setShowExport(false); setShowGoogleFlowModal(true);}} className="export-btn border-blue-500/40 bg-blue-950/20 hover:bg-blue-900/40 text-blue-300 font-bold" title="Open Google Flow Studio Bridge with macro camera commands & Google Sheets Apps Script automation"><Sparkles size={24} className="text-blue-400"/> Google Flow</button>
                       <button onClick={()=>handleExport('google_flow')} className="export-btn" title="Download Google Flow formatted production script (.txt)"><FileText size={24} className="text-teal-400"/> Flow Script</button>
                       <button onClick={()=>handleExport('google_flow_apps_script')} className="export-btn" title="Download Google Apps Script for automated batch running in Google Sheets (.js)"><Terminal size={24} className="text-amber-400"/> Flow Apps Script</button>
@@ -10878,7 +11631,6 @@ The old city. The weeping wall. Let's all go and remember.
                       <button onClick={()=>{setShowExport(false); handleExportPDF();}} className="export-btn"><Printer size={24} className="text-blue-400"/> Storyboard PDF</button>
                       <button onClick={()=>handleExport('comfy_image')} className="export-btn"><Cpu size={24} className="text-green-400"/> Comfy Image</button>
                       <button onClick={()=>handleExport('comfy_video')} className="export-btn"><Cpu size={24} className="text-emerald-400"/> Comfy Video</button>
-                      <button onClick={()=>handleExport('perchance')} className="export-btn border-purple-500/40 bg-purple-950/20 hover:bg-purple-900/40 text-purple-300 font-bold" title="Download ready-to-paste Perchance.org generator code (.txt)"><Sparkles size={24} className="text-purple-400"/> Perchance Code</button>
                       <button onClick={()=>handleExport('wunderbar')} className="export-btn" title="Download Wunderbar! Perchance AI prompt variation guide"><Sparkles size={24} className="text-amber-400"/> Wunderbar! Guide</button>
                       <button onClick={()=>{setShowExport(false); setShowSlideshow(true); setSlideshowIndex(0);}} className="export-btn"><Monitor size={24} className="text-blue-500"/> Slideshow</button>
                       <button onClick={()=>{setShowExport(false); setShowAnimaticModal(true);}} className="export-btn"><Film size={24} className="text-red-500"/> Animatic</button>
