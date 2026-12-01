@@ -94,6 +94,7 @@ SECTION 2: PASTE THIS IN THE RIGHT (HTML) PANEL
       <span class="badge badge-gemini">✨ Gemini 3.8 Flash</span>
       <span class="badge badge-pollinations">🌸 Pollinations.ai</span>
       <span class="badge badge-pdf">📑 Master Bible PDF</span>
+      <span class="badge badge-kaggle">🚀 Kaggle Free GPU</span>
     </div>
   </header>
 
@@ -273,6 +274,9 @@ Nothing left to lose from here!"></textarea>
       <button class="btn btn-pdf-export" onclick="downloadMasterProductionNotesPDF()">
         📑 Download Master Production Bible PDF
       </button>
+      <button class="btn btn-kaggle-export" onclick="downloadKaggleNotebook()">
+        🚀 Download Kaggle GPU Notebook (.ipynb)
+      </button>
       <button class="btn btn-secondary" onclick="randomizeAll()">
         🎲 Randomize & Reroll
       </button>
@@ -281,6 +285,49 @@ Nothing left to lose from here!"></textarea>
       </button>
     </div>
     <div id="generationStatus" class="generation-status-text" style="display: none;"></div>
+  </div>
+
+  <!-- Kaggle Free Super-GPU Video Studio Card -->
+  <div class="kaggle-studio-card">
+    <div class="kaggle-header">
+      <div>
+        <div class="kaggle-title">🚀 Kaggle Free Super-GPU Video Studio <span class="kaggle-pill">30 HRS/WK FREE • T4 x2 / P100</span></div>
+        <p class="kaggle-desc">Design your scenes here on Perchance, then export a pre-loaded Kaggle notebook to render real AI video clips &amp; a stitched MP4 on Kaggle's free GPUs using <b>LTX-Video</b> and smaller fast open-source models.</p>
+      </div>
+      <a href="https://www.kaggle.com/code" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline" style="text-decoration:none;white-space:nowrap;">
+        ↗ Open Kaggle
+      </a>
+    </div>
+    <div class="kaggle-controls-grid">
+      <div>
+        <label class="kaggle-label" for="kaggleEngineSelect">Video Model Engine (All 7 Included in Notebook)</label>
+        <select id="kaggleEngineSelect" class="kaggle-select">
+          <option value="ltx-video-0.9.5" selected>🎬 LTX-Video 0.9.5 (2B Flagship • T2V + I2V • 24fps)</option>
+          <option value="ltx-video-base">🎞️ LTX-Video Classic (2B Lightweight • T2V + I2V)</option>
+          <option value="wan2.1-1.3b">✨ Wan 2.1 T2V 1.3B (Best Small Cinema Model • 16fps)</option>
+          <option value="cogvideox-2b">📽️ CogVideoX-2B (Rich Motion Storyteller • 720x480)</option>
+          <option value="animatediff-sd15">⚡ AnimateDiff + SD 1.5 (Ultra-Fast ~20s/clip • Smallest)</option>
+          <option value="zeroscope-v2">📼 ZeroScope v2 576w (Tiny Fast Analog / Lo-Fi)</option>
+          <option value="svd-xt">🖼️ Stable Video Diffusion XT (Pure Keyframe I2V)</option>
+        </select>
+      </div>
+      <div>
+        <label class="kaggle-label" for="kaggleQualitySelect">Quality / Speed Preset</label>
+        <select id="kaggleQualitySelect" class="kaggle-select">
+          <option value="fast_draft">⚡ Fast Draft (2x–3x faster on T4)</option>
+          <option value="balanced" selected>🎬 Balanced (T4 16GB Sweet Spot)</option>
+          <option value="cinematic">✨ Cinematic (Higher Res &amp; Steps)</option>
+        </select>
+      </div>
+      <div style="display:flex;align-items:flex-end;">
+        <button type="button" class="btn btn-kaggle-export" style="width:100%;" onclick="downloadKaggleNotebook()">
+          ⬇️ Export .ipynb for Kaggle
+        </button>
+      </div>
+    </div>
+    <div class="kaggle-steps">
+      <b>Quick Launch:</b> 1) Click <b>Export .ipynb</b> → 2) Go to <b>kaggle.com/code</b> → <b>New Notebook</b> → <b>File → Import Notebook</b> → 3) Right sidebar: <b>Accelerator → GPU T4 x2</b> &amp; <b>Internet → ON</b> → 4) Click <b>▶ Run All</b>!
+    </div>
   </div>
 
   <!-- Output Storyboard Stream -->
@@ -606,6 +653,105 @@ Nothing left to lose from here!"></textarea>
 
   .btn-pdf-export:hover {
     filter: brightness(1.1);
+  }
+
+  .badge-kaggle {
+    background: rgba(6, 182, 212, 0.16);
+    color: #22d3ee;
+    border: 1px solid rgba(6, 182, 212, 0.45);
+  }
+
+  .btn-kaggle-export {
+    background: linear-gradient(135deg, #06b6d4, #10b981);
+    color: #041316;
+    font-weight: 800;
+    box-shadow: 0 4px 14px rgba(6, 182, 212, 0.3);
+  }
+
+  .btn-kaggle-export:hover {
+    filter: brightness(1.1);
+  }
+
+  .kaggle-studio-card {
+    background: linear-gradient(135deg, rgba(8, 51, 68, 0.55), rgba(15, 23, 42, 0.9), rgba(6, 78, 59, 0.45));
+    border: 1px solid rgba(34, 211, 238, 0.35);
+    border-radius: 14px;
+    padding: 16px 18px;
+    margin-bottom: 20px;
+  }
+
+  .kaggle-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+
+  .kaggle-title {
+    font-size: 15px;
+    font-weight: 800;
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .kaggle-pill {
+    font-size: 10px;
+    font-family: monospace;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(16, 185, 129, 0.2);
+    color: #6ee7b7;
+    border: 1px solid rgba(16, 185, 129, 0.45);
+  }
+
+  .kaggle-desc {
+    margin: 4px 0 0 0;
+    font-size: 12px;
+    color: #cbd5e1;
+  }
+
+  .kaggle-controls-grid {
+    display: grid;
+    grid-template-columns: 2fr 1.2fr 1.2fr;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+
+  @media (max-width: 720px) {
+    .kaggle-controls-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .kaggle-label {
+    display: block;
+    font-size: 11px;
+    font-weight: 700;
+    color: #94a3b8;
+    margin-bottom: 4px;
+  }
+
+  .kaggle-select {
+    width: 100%;
+    background: #0f172a;
+    color: #f8fafc;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+
+  .kaggle-steps {
+    font-size: 11.5px;
+    color: #94a3b8;
+    background: rgba(0, 0, 0, 0.35);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+    padding: 8px 10px;
   }
 
   .btn-pollinations {
@@ -1508,6 +1654,217 @@ Return ONLY a valid JSON object matching this schema:
 
     const cleanName = title.toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_');
     doc.save(`${cleanName}_master_production_notes.pdf`);
+  }
+
+  // Kaggle Free Super-GPU Video Studio Notebook Exporter (.ipynb)
+  function downloadKaggleNotebook() {
+    if (!currentGeneratedScenes || currentGeneratedScenes.length === 0) {
+      alert('Please generate scenes first (via Gemini AI or Procedural Slicer) before exporting a Kaggle GPU Notebook!');
+      return;
+    }
+
+    const title = (document.getElementById('trackTitle')?.value || 'AudioArc_Project').trim() || 'AudioArc_Project';
+    const style = document.getElementById('styleSelect')?.value || 'Cinematic 35mm Film';
+    const engine = document.getElementById('kaggleEngineSelect')?.value || 'ltx-video-0.9.5';
+    const qualityPreset = document.getElementById('kaggleQualitySelect')?.value || 'balanced';
+
+    const scenesPayload = currentGeneratedScenes.map((s, idx) => ({
+      sceneNumber: s.sceneNumber || idx + 1,
+      groupName: s.sectionGroup || ('Scene ' + (idx + 1)),
+      startTime: s.startTime || '',
+      endTime: s.endTime || '',
+      duration: Number(s.duration) || 5,
+      lyric: s.lyricSnippet || '',
+      description: s.lyricSnippet || '',
+      cameraMovement: s.cameraMovement || '',
+      imagePrompt: s.imagePrompt || '',
+      videoPrompt: s.soraPrompt || s.imagePrompt || '',
+      soraPrompt: s.soraPrompt || s.imagePrompt || '',
+      imageFilename: 'scene_' + String(idx + 1).padStart(2, '0') + '.png'
+    }));
+
+    const projectPayload = {
+      source: 'AudioArc Perchance Edition -> Kaggle Free GPU Video Studio',
+      version: '2.0',
+      projectName: title,
+      styleName: style,
+      characters: (typeof characters !== 'undefined' && Array.isArray(characters))
+        ? characters.map(c => ({ name: c.name || '', description: c.description || '' }))
+        : [],
+      scenes: scenesPayload
+    };
+
+    const embeddedJson = JSON.stringify(projectPayload, null, 2)
+      .replace(/\\/g, '\\\\')
+      .replace(/"""/g, '\\"\\"\\"');
+
+    const toLines = (txt) => {
+      const arr = txt.replace(/\r\n/g, '\n').split('\n');
+      return arr.map((l, i) => (i < arr.length - 1 ? l + '\n' : l));
+    };
+    const mdCell = (txt) => ({ cell_type: 'markdown', metadata: {}, source: toLines(txt.trim()) });
+    const codeCell = (txt) => ({ cell_type: 'code', metadata: {}, execution_count: null, outputs: [], source: toLines(txt.trim()) });
+
+    const nb = {
+      nbformat: 4,
+      nbformat_minor: 5,
+      metadata: {
+        kernelspec: { display_name: 'Python 3', language: 'python', name: 'python3' },
+        language_info: { name: 'python', version: '3.10.12' },
+        kaggle: { accelerator: 'nvidiaTeslaT4', dataSources: [], isInternetEnabled: true, language: 'python', sourceType: 'notebook', isGpuEnabled: true }
+      },
+      cells: [
+        mdCell('# 🎬 AudioArc (Perchance) → Kaggle Free Super-GPU Video Studio\n' +
+          '### Project: **' + title + '** | Style: *' + style + '* | Scenes: **' + scenesPayload.length + '**\n\n' +
+          '1. In Kaggle right sidebar: set **Accelerator → GPU T4 x2** (or **P100**) and **Internet → ON**.\n' +
+          '2. *(Optional)* Upload your song `.mp3/.wav` or AudioArc `project_bundle.zip` via **+ Add Input**.\n' +
+          '3. Pick your model in **Cell 3** (`ltx-video-0.9.5`, `ltx-video-base`, `wan2.1-1.3b`, `cogvideox-2b`, `animatediff-sd15`, `zeroscope-v2`, or `svd-xt`) and click **▶ Run All**!'),
+        codeCell('import os, shutil, torch\nassert torch.cuda.is_available(), "Enable GPU T4 x2 (or P100) + Internet ON in Kaggle Settings!"\nfor i in range(torch.cuda.device_count()):\n    p = torch.cuda.get_device_properties(i)\n    print(f"GPU {i}: {p.name} ({p.total_memory/(1024**3):.1f} GB VRAM)")'),
+        codeCell('%%capture\n!pip install -q --upgrade "diffusers>=0.32.2" "transformers>=4.48.0" "accelerate>=1.2.0" sentencepiece protobuf ftfy einops imageio imageio-ffmpeg av pillow tqdm'),
+        codeCell(
+          '# Choose your engine: "ltx-video-0.9.5", "ltx-video-base", "wan2.1-1.3b", "cogvideox-2b", "animatediff-sd15", "zeroscope-v2", "svd-xt"\n' +
+          'MODEL_ENGINE = ' + JSON.stringify(engine) + '\n' +
+          'GENERATION_MODE = "auto"   # "auto" | "t2v" | "i2v"\n' +
+          'QUALITY_PRESET = ' + JSON.stringify(qualityPreset) + '   # "fast_draft" | "balanced" | "cinematic"\n' +
+          'PROMPT_SOURCE = "video"    # "video" | "sora" | "image"\n' +
+          'START_SCENE = 1\n' +
+          'END_SCENE = 0              # 0 = render ALL scenes\n' +
+          'BASE_SEED = 42\n' +
+          'OVERWRITE_EXISTING = False\n' +
+          'ENABLE_CROSSFADE = True\n' +
+          'NEGATIVE_PROMPT = "worst quality, low quality, blurry, jittery, distorted faces, watermark, text overlay, static freeze frame"\n' +
+          'WORK_DIR = "/kaggle/working/audioarc_out" if os.path.exists("/kaggle/working") else "./audioarc_out"\n' +
+          'SCENES_DIR = os.path.join(WORK_DIR, "scenes")\n' +
+          'KEYFRAMES_DIR = os.path.join(WORK_DIR, "keyframes")\n' +
+          'os.makedirs(SCENES_DIR, exist_ok=True)\n' +
+          'os.makedirs(KEYFRAMES_DIR, exist_ok=True)\n' +
+          'print(f"Configured: {MODEL_ENGINE} | {QUALITY_PRESET} | out={WORK_DIR}")'
+        ),
+        codeCell(
+          'import json, zipfile\n' +
+          'EMBEDDED_PROJECT_JSON = r"""' + embeddedJson + '"""\n' +
+          'project_data = json.loads(EMBEDDED_PROJECT_JSON)\n' +
+          'AUDIO_PATH = None\n' +
+          'KEYFRAME_MAP = {}\n' +
+          'for root in ["/kaggle/input"]:\n' +
+          '    if os.path.exists(root):\n' +
+          '        for dp, _, fns in os.walk(root):\n' +
+          '            for fn in fns:\n' +
+          '                low = fn.lower()\n' +
+          '                full = os.path.join(dp, fn)\n' +
+          '                if low.endswith((".mp3", ".wav", ".m4a", ".ogg")) and AUDIO_PATH is None:\n' +
+          '                    AUDIO_PATH = full\n' +
+          '                elif low.endswith((".png", ".jpg", ".jpeg", ".webp")):\n' +
+          '                    KEYFRAME_MAP[fn] = full; KEYFRAME_MAP[low] = full\n' +
+          'SCENES = project_data["scenes"]\n' +
+          's_i = max(0, START_SCENE - 1)\n' +
+          'e_i = len(SCENES) if END_SCENE <= 0 else min(len(SCENES), END_SCENE)\n' +
+          'SELECTED_SCENES = SCENES[s_i:e_i]\n' +
+          'print(f"Loaded {len(SELECTED_SCENES)} scenes for {project_data.get(\'projectName\')} | Audio: {AUDIO_PATH}")'
+        ),
+        codeCell(
+          'import gc, inspect, time, torch\n' +
+          'from PIL import Image\n' +
+          'from diffusers.utils import export_to_video\n\n' +
+          'PRESETS = {\n' +
+          '    "ltx-video-0.9.5":  {"fast_draft": dict(w=512,h=320,f=49,st=20,g=3.5,fps=24), "balanced": dict(w=704,h=480,f=65,st=30,g=3.5,fps=24), "cinematic": dict(w=768,h=512,f=81,st=40,g=4.0,fps=24)},\n' +
+          '    "ltx-video-base":   {"fast_draft": dict(w=512,h=320,f=49,st=20,g=3.5,fps=24), "balanced": dict(w=704,h=480,f=65,st=30,g=3.5,fps=24), "cinematic": dict(w=768,h=512,f=81,st=40,g=4.0,fps=24)},\n' +
+          '    "wan2.1-1.3b":      {"fast_draft": dict(w=640,h=368,f=33,st=20,g=5.0,fps=16), "balanced": dict(w=832,h=480,f=41,st=30,g=5.0,fps=16), "cinematic": dict(w=832,h=480,f=65,st=40,g=5.0,fps=16)},\n' +
+          '    "cogvideox-2b":     {"fast_draft": dict(w=720,h=480,f=25,st=25,g=6.0,fps=8),  "balanced": dict(w=720,h=480,f=41,st=35,g=6.0,fps=8),  "cinematic": dict(w=720,h=480,f=49,st=50,g=6.0,fps=8)},\n' +
+          '    "animatediff-sd15": {"fast_draft": dict(w=512,h=320,f=16,st=18,g=7.5,fps=8),  "balanced": dict(w=512,h=384,f=24,st=25,g=7.5,fps=8),  "cinematic": dict(w=576,h=384,f=32,st=32,g=7.5,fps=8)},\n' +
+          '    "zeroscope-v2":     {"fast_draft": dict(w=512,h=320,f=16,st=20,g=9.0,fps=8),  "balanced": dict(w=576,h=320,f=24,st=30,g=9.0,fps=8),  "cinematic": dict(w=576,h=320,f=36,st=40,g=9.0,fps=8)},\n' +
+          '    "svd-xt":           {"fast_draft": dict(w=576,h=320,f=14,st=18,g=3.0,fps=7),  "balanced": dict(w=768,h=448,f=25,st=25,g=3.0,fps=7),  "cinematic": dict(w=1024,h=576,f=25,st=30,g=3.0,fps=7)},\n' +
+          '}\n' +
+          'cfg = PRESETS[MODEL_ENGINE][QUALITY_PRESET]\n' +
+          'USE_I2V = MODEL_ENGINE == "svd-xt" or (GENERATION_MODE == "i2v" and MODEL_ENGINE.startswith("ltx"))\n' +
+          'if USE_I2V:\n' +
+          '    from diffusers import StableDiffusionPipeline, DPMSolverMultistepScheduler\n' +
+          '    sd = StableDiffusionPipeline.from_pretrained("SG161222/Realistic_Vision_V5.1_noVAE", torch_dtype=torch.float16, safety_checker=None)\n' +
+          '    sd.scheduler = DPMSolverMultistepScheduler.from_config(sd.scheduler.config); sd.enable_model_cpu_offload()\n' +
+          '    for sc in SELECTED_SCENES:\n' +
+          '        n = int(sc["sceneNumber"]); p = os.path.join(KEYFRAMES_DIR, f"scene_{n:02d}.png")\n' +
+          '        if not os.path.exists(p) and sc.get("imageFilename") not in KEYFRAME_MAP:\n' +
+          '            sd(prompt=sc.get("imagePrompt") or sc.get("videoPrompt"), negative_prompt=NEGATIVE_PROMPT, width=512, height=320, num_inference_steps=20).images[0].save(p)\n' +
+          '            KEYFRAME_MAP[sc.get("imageFilename", f"scene_{n:02d}.png")] = p\n' +
+          '    del sd; gc.collect(); torch.cuda.empty_cache()\n\n' +
+          'if MODEL_ENGINE in ("ltx-video-0.9.5", "ltx-video-base"):\n' +
+          '    from diffusers import LTXPipeline, LTXImageToVideoPipeline\n' +
+          '    repo = "Lightricks/LTX-Video-0.9.5" if MODEL_ENGINE == "ltx-video-0.9.5" else "Lightricks/LTX-Video"\n' +
+          '    pipe = (LTXImageToVideoPipeline if USE_I2V else LTXPipeline).from_pretrained(repo, torch_dtype=torch.bfloat16)\n' +
+          '    pipe.enable_model_cpu_offload()\n' +
+          '    if hasattr(pipe, "vae") and hasattr(pipe.vae, "enable_tiling"): pipe.vae.enable_tiling()\n' +
+          'elif MODEL_ENGINE == "wan2.1-1.3b":\n' +
+          '    from diffusers import AutoencoderKLWan, WanPipeline\n' +
+          '    vae = AutoencoderKLWan.from_pretrained("Wan-AI/Wan2.1-T2V-1.3B-Diffusers", subfolder="vae", torch_dtype=torch.float32)\n' +
+          '    pipe = WanPipeline.from_pretrained("Wan-AI/Wan2.1-T2V-1.3B-Diffusers", vae=vae, torch_dtype=torch.float16)\n' +
+          '    pipe.enable_model_cpu_offload()\n' +
+          'elif MODEL_ENGINE == "cogvideox-2b":\n' +
+          '    from diffusers import CogVideoXPipeline\n' +
+          '    pipe = CogVideoXPipeline.from_pretrained("THUDM/CogVideoX-2b", torch_dtype=torch.float16)\n' +
+          '    pipe.enable_model_cpu_offload(); pipe.vae.enable_slicing(); pipe.vae.enable_tiling()\n' +
+          'elif MODEL_ENGINE == "animatediff-sd15":\n' +
+          '    from diffusers import AnimateDiffPipeline, MotionAdapter, DDIMScheduler\n' +
+          '    adapter = MotionAdapter.from_pretrained("guoyww/animatediff-motion-adapter-v1-5-2", torch_dtype=torch.float16)\n' +
+          '    pipe = AnimateDiffPipeline.from_pretrained("SG161222/Realistic_Vision_V5.1_noVAE", motion_adapter=adapter, torch_dtype=torch.float16, safety_checker=None)\n' +
+          '    pipe.scheduler = DDIMScheduler.from_pretrained("SG161222/Realistic_Vision_V5.1_noVAE", subfolder="scheduler", clip_sample=False, timestep_spacing="linspace", beta_schedule="linear", steps_offset=1)\n' +
+          '    pipe.enable_vae_slicing(); pipe.enable_model_cpu_offload()\n' +
+          'elif MODEL_ENGINE == "zeroscope-v2":\n' +
+          '    from diffusers import DiffusionPipeline, DPMSolverMultistepScheduler\n' +
+          '    pipe = DiffusionPipeline.from_pretrained("cerspense/zeroscope_v2_576w", torch_dtype=torch.float16)\n' +
+          '    pipe.scheduler = DPMSolverMultistepScheduler.from_config(pipe.scheduler.config)\n' +
+          '    pipe.enable_model_cpu_offload(); pipe.enable_vae_slicing()\n' +
+          'elif MODEL_ENGINE == "svd-xt":\n' +
+          '    from diffusers import StableVideoDiffusionPipeline\n' +
+          '    pipe = StableVideoDiffusionPipeline.from_pretrained("stabilityai/stable-video-diffusion-img2vid-xt", torch_dtype=torch.float16, variant="fp16")\n' +
+          '    pipe.enable_model_cpu_offload()\n\n' +
+          'rendered_clips = []\n' +
+          'for idx, sc in enumerate(SELECTED_SCENES, 1):\n' +
+          '    num = int(sc["sceneNumber"]); out_mp4 = os.path.join(SCENES_DIR, f"scene_{num:03d}.mp4")\n' +
+          '    if os.path.exists(out_mp4) and not OVERWRITE_EXISTING:\n' +
+          '        rendered_clips.append((sc, out_mp4)); continue\n' +
+          '    prompt = sc.get("videoPrompt") or sc.get("soraPrompt") or sc.get("imagePrompt")\n' +
+          '    gen = torch.Generator("cuda").manual_seed(BASE_SEED + num)\n' +
+          '    print(f"[{idx}/{len(SELECTED_SCENES)}] Rendering Scene {num:02d}...")\n' +
+          '    if MODEL_ENGINE == "svd-xt":\n' +
+          '        kf = Image.open(KEYFRAME_MAP[sc["imageFilename"]]).convert("RGB").resize((cfg["w"], cfg["h"]))\n' +
+          '        frames = pipe(kf, decode_chunk_size=4, num_frames=cfg["f"], num_inference_steps=cfg["st"], generator=gen).frames[0]\n' +
+          '    elif MODEL_ENGINE == "cogvideox-2b":\n' +
+          '        frames = pipe(prompt=prompt, num_frames=cfg["f"], num_inference_steps=cfg["st"], guidance_scale=cfg["g"], generator=gen).frames[0]\n' +
+          '    else:\n' +
+          '        kw = dict(prompt=prompt, negative_prompt=NEGATIVE_PROMPT, width=cfg["w"], height=cfg["h"], num_frames=cfg["f"], num_inference_steps=cfg["st"], guidance_scale=cfg["g"], generator=gen)\n' +
+          '        if USE_I2V and sc["imageFilename"] in KEYFRAME_MAP:\n' +
+          '            kw["image"] = Image.open(KEYFRAME_MAP[sc["imageFilename"]]).convert("RGB").resize((cfg["w"], cfg["h"]))\n' +
+          '        frames = pipe(**kw).frames[0]\n' +
+          '    export_to_video(frames, out_mp4, fps=cfg["fps"])\n' +
+          '    rendered_clips.append((sc, out_mp4)); gc.collect(); torch.cuda.empty_cache()\n' +
+          'print(f"Done! Rendered {len(rendered_clips)} clips.")'
+        ),
+        codeCell(
+          'import subprocess, shutil, zipfile\n' +
+          'concat_txt = os.path.join(WORK_DIR, "concat.txt")\n' +
+          'with open(concat_txt, "w") as f:\n' +
+          '    for _, p in rendered_clips: f.write(f"file \'{os.path.abspath(p)}\'\\n")\n' +
+          'master_mp4 = os.path.join(WORK_DIR, "AudioArc_Final_Master.mp4")\n' +
+          'if AUDIO_PATH:\n' +
+          '    subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-i", AUDIO_PATH, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", master_mp4], check=True)\n' +
+          'else:\n' +
+          '    subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-c:v", "libx264", "-pix_fmt", "yuv420p", master_mp4], check=True)\n' +
+          'zip_path = os.path.join(WORK_DIR, "AudioArc_Rendered_Scenes.zip")\n' +
+          'with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:\n' +
+          '    for _, p in rendered_clips: zf.write(p, os.path.join("scenes", os.path.basename(p)))\n' +
+          '    zf.write(master_mp4, os.path.basename(master_mp4))\n' +
+          'print("Ready in Kaggle Output:", master_mp4, "and", zip_path)'
+        )
+      ]
+    };
+
+    const cleanName = title.toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_') || 'audioarc';
+    const blob = new Blob([JSON.stringify(nb, null, 2)], { type: 'application/x-ipynb+json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${cleanName}_kaggle_${engine.replace(/[^a-z0-9]/gi, '_')}.ipynb`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
 
   function copyAllPrompts() {

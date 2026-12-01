@@ -22,7 +22,7 @@ import {
   Maximize2, Link as LinkIcon, Paperclip, Printer, User, Cloud,
   FileJson, FileArchive, VideoIcon, UserPlus, Cpu, BookOpen, Mic, Coffee, Key,
   SlidersHorizontal, BookmarkPlus, ArrowLeftRight, UserCheck, Tag, Compass, Bot, LayoutGrid, Merge, Contrast,
-  Eye, EyeOff, FileSpreadsheet, Menu, Smartphone, Scissors
+  Eye, EyeOff, FileSpreadsheet, Menu, Smartphone, Scissors, Rocket
 } from 'lucide-react';
 import JSZip from 'jszip';
 import * as idb from 'idb-keyval';
@@ -71,6 +71,8 @@ import { AppliedColorGradeMeta } from './colorGradingEngine';
 import { 
   generateClientSideBeats 
 } from './clientAudioIntelligence';
+import { KaggleStudioModal } from './KaggleStudioModal';
+import { buildKaggleNotebookJson, getKaggleGuideText, KaggleSceneInput } from './kaggleNotebookGenerator';
 interface ErrorBoundaryProps {
   children: React.ReactNode;
 }
@@ -866,6 +868,7 @@ export const App: React.FC = () => {
   const [settingsTab, setSettingsTab] = useState<'config' | 'guide' | 'billing'>('config');
   const [showHistory, setShowHistory] = useState<boolean>(false);
   const [showExport, setShowExport] = useState<boolean>(false);
+  const [showKaggleModal, setShowKaggleModal] = useState<boolean>(false);
   const [showSoraBuilder, setShowSoraBuilder] = useState<boolean>(false);
   const [showCustomModal, setShowCustomModal] = useState<boolean>(false);
   const [showSavedScenes, setShowSavedScenes] = useState<boolean>(false);
@@ -5518,8 +5521,29 @@ Output ONLY valid JSON with keys:
     }
   };
 
-  const handleExport = async (type: 'json' | 'txt' | 'image_txt' | 'video_txt' | 'image_csv' | 'shotlist_csv' | 'zip' | 'sora_txt' | 'comfy_image' | 'comfy_video' | 'screenplay' | 'lrc' | 'wunderbar' | 'google_flow' | 'google_flow_apps_script') => {
-      if (!storyboard && !['json', 'lrc', 'wunderbar', 'google_flow', 'google_flow_apps_script'].includes(type)) return setErrorMessage("No storyboard to export.");
+  const buildKaggleScenesPayload = useCallback((): KaggleSceneInput[] => {
+    if (!storyboard || storyboard.length === 0) return [];
+    return storyboard.map((s, idx) => ({
+      sceneNumber: idx + 1,
+      id: s.id,
+      groupName: s.groupName || `Scene ${idx + 1}`,
+      startTime: s.startTime || '',
+      endTime: s.endTime || '',
+      duration: s.duration || 5,
+      lyric: s.lyric || '',
+      description: s.description || '',
+      cameraMovement: s.cameraMovement && s.cameraMovement !== 'none' ? s.cameraMovement : '',
+      transitionIn: s.transitionIn || 'cut',
+      transitionOut: s.transitionOut || 'cut',
+      imagePrompt: s.imagePrompt || '',
+      videoPrompt: s.videoPrompts?.[1] || s.videoPrompts?.[0] || s.soraPrompt || s.imagePrompt || '',
+      soraPrompt: s.soraPrompt || s.videoPrompts?.[0] || s.imagePrompt || '',
+      imageFilename: s.imageFilename || `scene_${String(idx + 1).padStart(2, '0')}.png`,
+    }));
+  }, [storyboard]);
+
+  const handleExport = async (type: 'json' | 'txt' | 'image_txt' | 'video_txt' | 'image_csv' | 'shotlist_csv' | 'zip' | 'sora_txt' | 'comfy_image' | 'comfy_video' | 'screenplay' | 'lrc' | 'wunderbar' | 'google_flow' | 'google_flow_apps_script' | 'kaggle_ipynb') => {
+      if (!storyboard && !['json', 'lrc', 'wunderbar', 'google_flow', 'google_flow_apps_script', 'kaggle_ipynb'].includes(type)) return setErrorMessage("No storyboard to export.");
       if (type === 'lrc' && !storyboard && (!lyrics || !lyrics.trim())) return setErrorMessage("Please enter lyrics or create a storyboard first to export an .lrc lyric sheet.");
       
       let content = "", filename = getExportFilename('export', 'txt'), mime = "text/plain";
@@ -5655,6 +5679,18 @@ Output ONLY valid JSON with keys:
               filename = getExportFilename('google_flow_automation', 'js');
               mime = "text/javascript";
               break;
+          case 'kaggle_ipynb':
+              content = buildKaggleNotebookJson({
+                  projectName,
+                  narrative,
+                  styleName: selectedStyle.name,
+                  audioFileName,
+                  characters: visualRefs.map((r) => ({ name: r.name, description: r.description })),
+                  scenes: buildKaggleScenesPayload(),
+              });
+              filename = getExportFilename('kaggle_video_studio', 'ipynb');
+              mime = "application/x-ipynb+json";
+              break;
           case 'zip':
                 // This case is handled by handleExportProjectZip
                 return;
@@ -5743,6 +5779,20 @@ Output ONLY valid JSON with keys:
         // Add Google Flow Production Script & Apps Script automation
         zip.file('google_flow_script.txt', getGoogleFlowScript());
         zip.file('google_flow_automation.js', getGoogleAppsScriptCode());
+
+        // Add ready-to-run Kaggle Free GPU Video Studio Notebook (.ipynb) & Setup Guide
+        zip.file(
+            'audioarc_kaggle_studio.ipynb',
+            buildKaggleNotebookJson({
+                projectName,
+                narrative,
+                styleName: selectedStyle.name,
+                audioFileName,
+                characters: visualRefs.map((r) => ({ name: r.name, description: r.description })),
+                scenes: buildKaggleScenesPayload(),
+            })
+        );
+        zip.file('kaggle_gpu_guide.txt', getKaggleGuideText(projectName));
 
         // Add Master Production Notes PDF
         try {
@@ -6980,6 +7030,14 @@ ${JSON.stringify(simplifiedBatch, null, 2)}
                 {storyboard && storyboard.length > 0 && (
                   <button onClick={() => setShowSceneNavigator(true)} className="p-2 rounded hover:bg-white/10 border border-transparent hover:border-white/10 transition-all text-blue-400 hover:text-blue-300" title="Scene Quick Navigator (Jump to any scene)"><Compass size={20}/></button>
                 )}
+                <button
+                  onClick={() => setShowKaggleModal(true)}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-cyan-600/25 to-emerald-600/25 hover:from-cyan-500/35 hover:to-emerald-500/35 border border-cyan-400/40 text-cyan-200 text-xs font-bold transition-all mr-1"
+                  title="Open Kaggle Free Super-GPU Video Studio (LTX-Video, Wan 2.1, CogVideoX, AnimateDiff & more)"
+                >
+                  <Rocket size={15} className="text-cyan-300"/>
+                  <span className="hidden lg:inline">Kaggle GPU</span>
+                </button>
                 <input type="file" ref={importFileRef} accept=".json,.zip" onChange={handleImportProject} className="hidden" />
                 <button onClick={handleTriggerImport} className="p-2 rounded hover:bg-white/10 border border-transparent hover:border-white/10 transition-all" title="Import Project"><FolderOpen size={20}/></button>
                 <button onClick={() => handleExport('json')} className="p-2 rounded hover:bg-white/10 border border-transparent hover:border-white/10 transition-all" title="Download Backup (.json)"><Download size={20}/></button>
@@ -7928,6 +7986,10 @@ Example:
                                         <button onClick={() => setShowAnimaticModal(true)} className="flex items-center gap-1 px-2.5 py-1 bg-cyan-900/20 text-cyan-400 border border-cyan-500/30 rounded-md text-[10px] hover:bg-cyan-900/40 font-bold transition-all uppercase whitespace-nowrap">
                                             <Film size={11}/> 
                                             <span>Animatic</span>
+                                        </button>
+                                        <button onClick={() => setShowKaggleModal(true)} className="flex items-center gap-1 px-2.5 py-1 bg-gradient-to-r from-cyan-900/40 to-emerald-900/40 text-cyan-200 border border-cyan-400/40 rounded-md text-[10px] hover:from-cyan-800/50 hover:to-emerald-800/50 font-bold transition-all uppercase whitespace-nowrap" title="Render your storyboard for FREE on Kaggle Super GPUs (LTX-Video, Wan 2.1, CogVideoX, AnimateDiff)">
+                                            <Rocket size={11} className="text-cyan-300"/> 
+                                            <span>Kaggle GPU</span>
                                         </button>
                                         <button onClick={() => setShowGoogleFlowModal(true)} className="flex items-center gap-1 px-2.5 py-1 bg-blue-900/20 text-blue-300 border border-blue-500/30 rounded-md text-[10px] hover:bg-blue-900/40 font-bold transition-all uppercase whitespace-nowrap" title="Open Google Flow (Labs) & ImageFX Studio Bridge">
                                             <Sparkles size={11} className="text-blue-400"/> 
@@ -11785,6 +11847,7 @@ Example:
 
                   <div className="p-6 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5 max-h-[50vh] overflow-y-auto custom-scrollbar">
                       <button onClick={()=>handleExportProjectZip()} className="export-btn"><FileArchive size={24} className="text-yellow-400"/> Project ZIP</button>
+                      <button onClick={()=>{setShowExport(false); setShowKaggleModal(true);}} className="export-btn border-cyan-400/50 bg-gradient-to-br from-cyan-950/50 to-emerald-950/40 hover:from-cyan-900/60 hover:to-emerald-900/50 text-cyan-200 font-bold" title="Render your storyboard for FREE on Kaggle Super GPUs (T4 x2 / P100) using LTX-Video, Wan 2.1, CogVideoX, AnimateDiff & more"><Rocket size={24} className="text-cyan-300"/> Kaggle GPU (.ipynb)</button>
                       <button onClick={()=>{setShowExport(false); handleExportMasterProductionNotesPDF();}} className="export-btn border-indigo-500/40 bg-indigo-950/25 hover:bg-indigo-900/40 text-indigo-200 font-bold" title="Export complete Master Production Notes PDF including character descriptions, visual style references, full script/lyrics, and detailed scene list"><BookOpen size={24} className="text-indigo-400"/> Master Notes PDF</button>
                       <button onClick={()=>{setShowExport(false); setShowGoogleFlowModal(true);}} className="export-btn border-blue-500/40 bg-blue-950/20 hover:bg-blue-900/40 text-blue-300 font-bold" title="Open Google Flow Studio Bridge with macro camera commands & Google Sheets Apps Script automation"><Sparkles size={24} className="text-blue-400"/> Google Flow</button>
                       <button onClick={()=>handleExport('google_flow')} className="export-btn" title="Download Google Flow formatted production script (.txt)"><FileText size={24} className="text-teal-400"/> Flow Script</button>
@@ -11803,6 +11866,32 @@ Example:
                       <button onClick={()=>handleExport('wunderbar')} className="export-btn" title="Download Wunderbar! Perchance AI prompt variation guide"><Sparkles size={24} className="text-amber-400"/> Wunderbar! Guide</button>
                       <button onClick={()=>{setShowExport(false); setShowSlideshow(true); setSlideshowIndex(0);}} className="export-btn"><Monitor size={24} className="text-blue-500"/> Slideshow</button>
                       <button onClick={()=>{setShowExport(false); setShowAnimaticModal(true);}} className="export-btn"><Film size={24} className="text-red-500"/> Animatic</button>
+                  </div>
+
+                  {/* Kaggle Free Super-GPU Video Studio Banner */}
+                  <div className="p-4 bg-gradient-to-r from-cyan-950/50 via-emerald-950/35 to-teal-950/50 border-t border-cyan-500/25 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-8 h-8 rounded-lg bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center shrink-0 text-cyan-300 font-bold text-xs">
+                              <Rocket size={16}/>
+                          </div>
+                          <div className="min-w-0">
+                              <div className="font-bold text-white flex items-center gap-2 flex-wrap">
+                                  <span>Kaggle Free Super-GPU Studio (LTX-Video + Small Models)</span>
+                                  <span className="text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-1.5 py-0.5 rounded font-mono uppercase">30 hrs/wk FREE GPU</span>
+                              </div>
+                              <p className="text-[11px] text-gray-300 truncate">Export a pre-loaded Kaggle notebook with LTX-Video 0.9.5, Wan 2.1 1.3B, CogVideoX-2B, AnimateDiff, ZeroScope &amp; SVD-XT.</p>
+                          </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                          <button 
+                              type="button"
+                              onClick={() => { setShowExport(false); setShowKaggleModal(true); }}
+                              className="px-3 py-1.5 bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-black font-extrabold rounded-lg text-xs flex items-center gap-1.5 transition-colors shadow-sm"
+                          >
+                              <Rocket size={12}/>
+                              <span>Kaggle Studio</span>
+                          </button>
+                      </div>
                   </div>
 
                   {/* Google Flow Creative Suite Banner */}
@@ -12084,6 +12173,21 @@ Example:
           onAspectRatioChange={(ratio) => setMultiTrackProject({ ...multiTrackProject, aspectRatio: ratio })}
         />
       )}
+
+      <KaggleStudioModal
+        isOpen={showKaggleModal}
+        onClose={() => setShowKaggleModal(false)}
+        projectName={projectName}
+        narrative={narrative}
+        styleName={selectedStyle.name}
+        audioFileName={audioFileName}
+        characters={visualRefs.map((r) => ({ name: r.name, description: r.description }))}
+        scenes={buildKaggleScenesPayload()}
+        keyframeCount={storyboard?.filter((s) => Boolean(s.generatedImage)).length || 0}
+        onDownloadProjectZip={() => handleExportProjectZip()}
+        onNotify={(msg) => setNotification(msg)}
+        getExportFilename={getExportFilename}
+      />
 
     </div>
   );

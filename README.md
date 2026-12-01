@@ -7,6 +7,7 @@
 > Transform audio tracks, lyrics, and creative visions into fully synchronized, shot-by-shot cinematic storyboards, animatics, and screenplays — optimized for **Perchance AI** and free creative workflows.
 
 ## 🪄 Perchance Companion & Workflow
+* **🚀 Kaggle Free Super-GPU Video Studio (NEW!)**: Export a pre-loaded Jupyter Notebook (`.ipynb`) straight from AudioArc (or download the standalone [`kaggle/AudioArc_Kaggle_Video_Studio.ipynb`](kaggle/AudioArc_Kaggle_Video_Studio.ipynb)) and run on **Kaggle's FREE 30 hrs/week NVIDIA T4 x2 / P100 GPUs**! Includes **LTX-Video 0.9.5 (2B T2V+I2V)**, **LTX-Video Classic**, **Wan 2.1 T2V 1.3B**, **CogVideoX-2B**, **AnimateDiff + SD 1.5 (ultra-fast)**, **ZeroScope v2 576w**, and **Stable Video Diffusion XT (I2V)** with automatic FFmpeg scene stitching & audio muxing.
 * **🎵 Song Upload & Automatic Timing**: Drop in your audio track (MP3, WAV, M4A). The browser’s native Web Audio API immediately calculates the exact duration and displays the full visual waveform.
 * **⏱️ 5–10s Scene Segmentation**: Automatically partitions your song into cinematic 5–10 second narrative beats across the timeline.
 * **✍️ Lyrics & Screenplay Engine**: Transcribe or paste your song lyrics to generate formatted Hollywood screenplays with scene headings, action descriptions, character blocking, and vocal dialogue.
