@@ -399,12 +399,27 @@ export const KaggleStudioModal: React.FC<KaggleStudioModalProps> = ({
 
         {/* Footer Actions */}
         <div className="px-6 py-4 border-t border-white/10 bg-black/50 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-[11px] text-gray-400">
+          <div className="flex items-center gap-2 text-[11px] text-gray-400 flex-wrap">
             <Layers size={14} className="text-cyan-400 shrink-0" />
-            <span>
-              Outputs individual <code className="text-gray-200">scene_XXX.mp4</code> clips + stitched{' '}
-              <code className="text-gray-200">Final_Master.mp4</code> ready for Strangelet KinetiCUT / Stitch!
-            </span>
+            <span>Next step — cut &amp; finish your Kaggle MP4s in:</span>
+            <a
+              href="https://lordgriefo.github.io/strangelet-stitch/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-2 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/35 text-purple-200 border border-purple-400/40 font-bold inline-flex items-center gap-1 transition-colors"
+            >
+              <span>🪡 Strangelet Stitch</span>
+              <ExternalLink size={10} />
+            </a>
+            <a
+              href="https://lordgriefo.github.io/Interzone-Drive-In/?tab=editor"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-2 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200 border border-cyan-400/40 font-bold inline-flex items-center gap-1 transition-colors"
+            >
+              <span>🎞️ KinetiCUT</span>
+              <ExternalLink size={10} />
+            </a>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 ml-auto">

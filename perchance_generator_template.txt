@@ -326,7 +326,8 @@ Nothing left to lose from here!"></textarea>
       </div>
     </div>
     <div class="kaggle-steps">
-      <b>Quick Launch:</b> 1) Click <b>Export .ipynb</b> → 2) Go to <b>kaggle.com/code</b> → <b>New Notebook</b> → <b>File → Import Notebook</b> → 3) Right sidebar: <b>Accelerator → GPU T4 x2</b> &amp; <b>Internet → ON</b> → 4) Click <b>▶ Run All</b>!
+      <b>Quick Launch:</b> 1) Click <b>Export .ipynb</b> → 2) Go to <b>kaggle.com/code</b> → <b>New Notebook</b> → <b>File → Import Notebook</b> → 3) Right sidebar: <b>Accelerator → GPU T4 x2</b> &amp; <b>Internet → ON</b> → 4) Click <b>▶ Run All</b>!<br>
+      <b>Finish Your Cut:</b> Drop your rendered Kaggle MP4 clips + song into <a href="https://lordgriefo.github.io/strangelet-stitch/" target="_blank" rel="noopener noreferrer" style="color:#c084fc;font-weight:700;">🪡 Strangelet Stitch</a> or <a href="https://lordgriefo.github.io/Interzone-Drive-In/?tab=editor" target="_blank" rel="noopener noreferrer" style="color:#22d3ee;font-weight:700;">🎞️ Strangelet KinetiCUT</a>!
     </div>
   </div>
 

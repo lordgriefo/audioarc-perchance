@@ -217,7 +217,16 @@ export const VISUAL_STYLES = [
 ];
 
 export const RESOURCES = {
+  "Strangelet Finishing Suite (Video Editors)": [
+    { name: "Strangelet Stitch (Web Video Stitcher)", url: "https://lordgriefo.github.io/strangelet-stitch/", desc: "Drop your rendered Kaggle / AI MP4 clips + song into Strangelet Stitch for fast beat-synced living reel assembly and clean montage cuts." },
+    { name: "Strangelet KinetiCUT (Beat-Reactive VJ Rig)", url: "https://lordgriefo.github.io/Interzone-Drive-In/?tab=editor", desc: "Audio-reactive music video cutter with 37 edit styles, 12 era grades, multi-track timeline, and live canvas recorder." },
+    { name: "Strangelet Stitch Desktop (Windows .exe)", url: "https://github.com/lordgriefo/strangelet-stitch/releases/tag/v1.1.0", desc: "Standalone Windows desktop installer for Strangelet Stitch v1.1.0." },
+    { name: "Strangelet KinetiCUT Desktop (Windows .exe)", url: "https://github.com/lordgriefo/strangelet-kineto-cut/releases/download/v1.27/Strangelet.Kineto-Cut-Setup-1.27.exe", desc: "Standalone Windows desktop installer for Strangelet KinetiCUT v1.27." },
+    { name: "Interzone Drive-In (Full Strangelet Hub)", url: "https://lordgriefo.github.io/Interzone-Drive-In/", desc: "Portal to the full Strangelet creative ecosystem: KinetiCUT, Stitch, Wunderbar!, Strangelet Lab & more." },
+    { name: "Wunderbar! (Perchance AI Suite)", url: "https://perchance.org/the-wunder-bar", desc: "Free browser AI movie suite with 4-way visual previz, Style Forge, karaoke video export & screenplay co-writer." }
+  ],
   "AI Video Generators": [
+    { name: "Kaggle Free Super-GPUs (LTX-Video / Wan 2.1)", url: "https://www.kaggle.com/code", desc: "30 hrs/week of FREE NVIDIA T4 x2 / P100 GPUs — import your AudioArc .ipynb to render LTX-Video, Wan 2.1 1.3B, CogVideoX-2B, AnimateDiff & SVD-XT." },
     { name: "Luma Dream Machine", url: "https://lumalabs.ai/dream-machine", desc: "High quality realistic video generation (Free tier available)." },
     { name: "Runway Gen-2/Gen-3", url: "https://runwayml.com/", desc: "Industry standard text-to-video, image-to-video, and inpainting." },
     { name: "Kling AI", url: "https://kling.kuaishou.com/en", desc: "Advanced motion physics, capable of longer clips (Sora competitor)." },

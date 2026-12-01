@@ -9039,11 +9039,12 @@ Example:
                 <div>
                     <h4 className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-6">AI Ecosystem</h4>
                     <ul className="space-y-3 text-xs text-gray-600">
-                        <li><a href="https://runwayml.com" target="_blank" className="hover:text-cyan-400 transition-colors">Runway Gen-3 Alpha</a></li>
-                        <li><a href="https://lumalabs.ai/dream-machine" target="_blank" className="hover:text-cyan-400 transition-colors">Luma Dream Machine</a></li>
-                        <li><a href="https://klingai.com" target="_blank" className="hover:text-cyan-400 transition-colors">Kling AI</a></li>
-                        <li><a href="https://openai.com/sora" target="_blank" className="hover:text-cyan-400 transition-colors">OpenAI Sora</a></li>
-                        <li><a href="https://perchance.org/aa-wunderbar" target="_blank" rel="noopener noreferrer" className="hover:text-cyan-400 transition-colors flex items-center gap-1"><span className="text-cyan-400 font-medium">Wunderbar!</span> (Perchance AI)<ExternalLink size={10} className="text-gray-500 shrink-0"/></a></li>
+                        <li><a href="https://lordgriefo.github.io/strangelet-stitch/" target="_blank" rel="noopener noreferrer" className="hover:text-purple-300 transition-colors flex items-center gap-1"><span className="text-purple-400 font-medium">Strangelet Stitch</span> (Video Stitcher)<ExternalLink size={10} className="text-gray-500 shrink-0"/></a></li>
+                        <li><a href="https://lordgriefo.github.io/Interzone-Drive-In/?tab=editor" target="_blank" rel="noopener noreferrer" className="hover:text-cyan-300 transition-colors flex items-center gap-1"><span className="text-cyan-400 font-medium">Strangelet KinetiCUT</span> (Beat Editor)<ExternalLink size={10} className="text-gray-500 shrink-0"/></a></li>
+                        <li><a href="https://perchance.org/aa-wunderbar" target="_blank" rel="noopener noreferrer" className="hover:text-amber-300 transition-colors flex items-center gap-1"><span className="text-amber-400 font-medium">Wunderbar!</span> (Perchance AI)<ExternalLink size={10} className="text-gray-500 shrink-0"/></a></li>
+                        <li><a href="https://lordgriefo.github.io/Interzone-Drive-In/" target="_blank" rel="noopener noreferrer" className="hover:text-emerald-300 transition-colors flex items-center gap-1"><span className="text-emerald-400 font-medium">Interzone Drive-In</span> (Full Suite)<ExternalLink size={10} className="text-gray-500 shrink-0"/></a></li>
+                        <li><a href="https://www.kaggle.com/code" target="_blank" rel="noopener noreferrer" className="hover:text-cyan-400 transition-colors">Kaggle Free Super-GPUs</a></li>
+                        <li><a href="https://runwayml.com" target="_blank" rel="noopener noreferrer" className="hover:text-cyan-400 transition-colors">Runway Gen-3 / Kling / Sora</a></li>
                     </ul>
                 </div>
 
@@ -11991,12 +11992,13 @@ Example:
 
       {showExport && (
           <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-center items-center p-4 animate-in fade-in" onClick={() => setShowExport(false)}>
-              <div className="bg-[#1a1a1a] border border-white/10 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
-                  <div className="p-5 border-b border-white/5 flex justify-between items-center bg-white/[0.02]">
+              <div className="bg-[#1a1a1a] border border-white/10 rounded-2xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+                  <div className="p-5 border-b border-white/5 flex justify-between items-center bg-white/[0.02] shrink-0">
                       <h3 className="text-lg font-bold flex items-center gap-2 text-white"><Share2 size={18} className="text-green-400"/> Export Suite & Shotlist Manager</h3>
                       <button onClick={() => setShowExport(false)} className="text-gray-400 hover:text-white transition-colors"><X size={20}/></button>
                   </div>
-                  
+
+                  <div className="flex-1 overflow-y-auto custom-scrollbar">
                   {/* Export Filename Configuration */}
                   <div className="p-5 border-b border-white/5 bg-black/30">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-3">
@@ -12042,7 +12044,7 @@ Example:
                       </div>
                   </div>
 
-                  <div className="p-6 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5 max-h-[50vh] overflow-y-auto custom-scrollbar">
+                  <div className="p-6 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
                       <button onClick={()=>handleExportProjectZip()} className="export-btn"><FileArchive size={24} className="text-yellow-400"/> Project ZIP</button>
                       <button onClick={()=>{setShowExport(false); setShowKaggleModal(true);}} className="export-btn border-cyan-400/50 bg-gradient-to-br from-cyan-950/50 to-emerald-950/40 hover:from-cyan-900/60 hover:to-emerald-900/50 text-cyan-200 font-bold" title="Open Kaggle Free Super-GPU Studio to pick LTX-Video, Wan 2.1, CogVideoX, AnimateDiff & more"><Rocket size={24} className="text-cyan-300"/> Kaggle Studio</button>
                       <button onClick={()=>handleExport('kaggle_ipynb')} className="export-btn border-cyan-500/30 bg-cyan-950/20 hover:bg-cyan-900/35 text-cyan-200" title="Direct 1-click download of pre-loaded Kaggle GPU Notebook (.ipynb) with LTX-Video & small open-source video models"><Download size={24} className="text-cyan-400"/> Kaggle (.ipynb)</button>
@@ -12090,6 +12092,49 @@ Example:
                               <Rocket size={12}/>
                               <span>Kaggle Studio</span>
                           </button>
+                      </div>
+                  </div>
+
+                  {/* Strangelet Finishing Suite Banner (Video Editors: Stitch & KinetiCUT) */}
+                  <div className="p-4 bg-gradient-to-r from-purple-950/55 via-fuchsia-950/35 to-cyan-950/45 border-t border-purple-400/25 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs shrink-0">
+                      <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-8 h-8 rounded-lg bg-purple-500/20 border border-purple-400/40 flex items-center justify-center shrink-0 text-purple-300 font-bold text-xs">
+                              <Scissors size={16}/>
+                          </div>
+                          <div className="min-w-0">
+                              <div className="font-bold text-white flex items-center gap-2 flex-wrap">
+                                  <span>Finish Your Cut — Strangelet Video Editors</span>
+                                  <span className="text-[9px] bg-purple-500/20 text-purple-200 border border-purple-400/40 px-1.5 py-0.5 rounded font-mono uppercase">Soup to Nuts</span>
+                              </div>
+                              <p className="text-[11px] text-gray-300 truncate">Drop your rendered Kaggle / AI video clips + song into Stitch (montage) or KinetiCUT (beat-reactive VJ editor).</p>
+                              <div className="flex items-center gap-2 mt-1 text-[10px] text-gray-400">
+                                  <a href="https://github.com/lordgriefo/strangelet-stitch/releases/tag/v1.1.0" target="_blank" rel="noopener noreferrer" className="hover:text-purple-300 underline">Stitch Desktop (.exe)</a>
+                                  <span>·</span>
+                                  <a href="https://github.com/lordgriefo/strangelet-kineto-cut/releases/download/v1.27/Strangelet.Kineto-Cut-Setup-1.27.exe" target="_blank" rel="noopener noreferrer" className="hover:text-cyan-300 underline">KinetiCUT Desktop v1.27 (.exe)</a>
+                              </div>
+                          </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                          <a
+                              href="https://lordgriefo.github.io/strangelet-stitch/"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white font-bold rounded-lg text-xs flex items-center gap-1.5 transition-colors shadow-sm"
+                              title="Open Strangelet Stitch web video stitcher"
+                          >
+                              <span>🪡 Stitch</span>
+                              <ExternalLink size={11}/>
+                          </a>
+                          <a
+                              href="https://lordgriefo.github.io/Interzone-Drive-In/?tab=editor"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-lg text-xs flex items-center gap-1.5 transition-colors shadow-sm"
+                              title="Open Strangelet KinetiCUT beat-reactive video editor"
+                          >
+                              <span>🎞️ KinetiCUT</span>
+                              <ExternalLink size={11}/>
+                          </a>
                       </div>
                   </div>
 
@@ -12144,6 +12189,7 @@ Example:
                               <ExternalLink size={12}/>
                           </a>
                       </div>
+                  </div>
                   </div>
               </div>
           </div>
