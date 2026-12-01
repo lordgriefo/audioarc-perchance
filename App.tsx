@@ -7024,14 +7024,28 @@ ${JSON.stringify(simplifiedBatch, null, 2)}
             </div>
         </div>
         <div className="hidden md:flex items-center gap-2 bg-white/5 border border-white/5 rounded-full px-2.5 py-1 backdrop-blur-md shrink-0">
-            <div className="hidden 2xl:flex items-center gap-1.5 text-xs text-gray-300 font-medium border-r border-white/10 pr-2.5"> <Film size={12} className="text-purple-400"/> {selectedStyle.name} </div>
-            <div className="hidden 2xl:flex items-center gap-1.5 text-xs text-gray-300 font-medium border-r border-white/10 pr-2.5"> <Grid size={12} className="text-blue-400"/> {selectedInfluences.length} Inf. </div>
+            <div className="hidden xl:flex items-center gap-1.5 text-xs text-gray-300 font-medium border-r border-white/10 pr-2.5 whitespace-nowrap"> <Film size={12} className="text-purple-400 shrink-0"/> <span className="max-w-[110px] truncate">{selectedStyle.name}</span> </div>
+            <button
+              type="button"
+              onClick={() => document.getElementById('influence-library-section')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+              className={`flex items-center gap-1.5 text-xs font-medium border-r border-white/10 pr-2.5 whitespace-nowrap transition-colors ${
+                selectedInfluences.length > 0 ? 'text-blue-300 hover:text-white font-semibold' : 'text-gray-400 hover:text-gray-200'
+              }`}
+              title={
+                selectedInfluences.length > 0
+                  ? `Selected Influences (${selectedInfluences.length}): ${selectedInfluences.join(', ')} — Click to jump to Influence Library`
+                  : '0 Influences selected — Click to jump to Influence Library'
+              }
+            >
+              <Grid size={12} className="text-blue-400 shrink-0"/>
+              <span>{selectedInfluences.length} Inf.</span>
+            </button>
             <button 
               onClick={() => { setColorGradeFocusSceneIndex(null); setShowColorGradeModal(true); }}
-              className="hidden 2xl:flex items-center gap-1.5 text-xs text-purple-300 hover:text-white font-medium border-r border-white/10 pr-2.5 transition-colors"
+              className="hidden xl:flex items-center gap-1.5 text-xs text-purple-300 hover:text-white font-medium border-r border-white/10 pr-2.5 whitespace-nowrap transition-colors"
               title="Open Color Grading & Filter Recommendations Studio"
             >
-              <Palette size={12} className="text-purple-400"/> Color Grade
+              <Palette size={12} className="text-purple-400 shrink-0"/> Color Grade
             </button>
             {storyboard && storyboard.length > 0 && (
               <button 
@@ -7804,17 +7818,35 @@ Example:
                     </div>
                 </div>
 
-                <div className="bg-[#121212] rounded-xl border border-white/10 shadow-xl overflow-hidden flex flex-col shrink-0 h-[680px]">
+                <div id="influence-library-section" className="bg-[#121212] rounded-xl border border-white/10 shadow-xl overflow-hidden flex flex-col shrink-0 h-[680px]">
                     <div className="bg-white/5 px-4 py-3 border-b border-white/5 flex flex-col gap-3 shrink-0">                        <div className="flex justify-between items-center"> 
   <div className="flex items-center gap-2 overflow-hidden"> 
     <label className="text-xs font-bold text-gray-300 uppercase tracking-wider truncate">Influence Library</label> 
-    {selectedInfluences.length>0 && <span className="text-[9px] bg-blue-900/50 text-blue-200 px-1.5 py-0.5 rounded-full border border-blue-500/30 shrink-0">{selectedInfluences.length}</span>} 
+    <span className={`text-[10px] px-2 py-0.5 rounded-full border shrink-0 font-bold ${selectedInfluences.length > 0 ? 'bg-blue-600/30 text-blue-200 border-blue-400/50' : 'bg-white/5 text-gray-500 border-white/10'}`}>
+      {selectedInfluences.length} Selected
+    </span>
   </div> 
   <div className="flex items-center gap-3">
     <button onClick={()=>selectAllInfluences(customInfluences, setSelectedInfluences)} className="text-[10px] text-blue-400 hover:text-white flex items-center gap-0.5 transition-colors shrink-0">Select All</button>
     <button onClick={()=>setSelectedInfluences([])} disabled={selectedInfluences.length===0} className="text-[10px] text-gray-500 hover:text-white flex items-center gap-0.5 transition-colors shrink-0 disabled:opacity-30"><X size={10}/> Clear</button> 
   </div>
 </div>
+                        {selectedInfluences.length > 0 && (
+                          <div className="flex items-center gap-1.5 flex-wrap max-h-16 overflow-y-auto custom-scrollbar">
+                            {selectedInfluences.map((infName) => (
+                              <button
+                                key={infName}
+                                type="button"
+                                onClick={() => toggleInfluence(infName)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-900/35 hover:bg-red-900/40 text-blue-200 hover:text-red-200 border border-blue-500/40 hover:border-red-400/50 text-[10px] font-medium transition-colors"
+                                title={`Remove "${infName}"`}
+                              >
+                                <span className="max-w-[140px] truncate">{infName}</span>
+                                <X size={9} />
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         <div className="flex flex-col gap-2.5">
                             {/* STYLE FORGE — Featured AI Master Cinematographer Panel */}
                             <div className="rounded-xl bg-gradient-to-br from-purple-950/65 via-[#181226] to-amber-950/35 border border-purple-400/45 p-3 shadow-lg shadow-purple-950/30">
