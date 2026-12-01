@@ -451,7 +451,7 @@ def discover_kaggle_inputs():
             for fn in filenames:
                 low = fn.lower()
                 full = os.path.join(dirpath, fn)
-                if low.endswith(".zip") and ("project" in low or "audioarc" in low) and found_zip is None:
+                if low.endswith(".zip") and ("kaggle" in low or "project" in low or "audioarc" in low or "render" in low) and found_zip is None:
                     found_zip = full
                 elif low == "project_data.json" and found_json is None:
                     found_json = full
@@ -499,13 +499,16 @@ if found_zip:
         if normalized_scenes:
             project_data["projectName"] = raw.get("projectName", project_data["projectName"])
             project_data["scenes"] = normalized_scenes
-    # Index extracted images
-    img_dir = os.path.join(extract_dir, "images")
-    if os.path.exists(img_dir):
-        for fn in os.listdir(img_dir):
-            full = os.path.join(img_dir, fn)
-            KEYFRAME_MAP[fn] = full
-            KEYFRAME_MAP[fn.lower()] = full
+    # Index extracted images and any bundled audio track inside the ZIP
+    for zdp, _, zfns in os.walk(extract_dir):
+        for fn in zfns:
+            low = fn.lower()
+            full = os.path.join(zdp, fn)
+            if low.endswith((".png", ".jpg", ".jpeg", ".webp")):
+                KEYFRAME_MAP[fn] = full
+                KEYFRAME_MAP[low] = full
+            elif low.endswith((".mp3", ".wav", ".m4a", ".ogg", ".flac")) and AUDIO_PATH is None:
+                AUDIO_PATH = full
 elif found_json:
     print(f"📄 Detected uploaded project_data.json: {found_json}")
     with open(found_json, "r", encoding="utf-8") as f:

@@ -71,7 +71,7 @@ import { AppliedColorGradeMeta } from './colorGradingEngine';
 import { 
   generateClientSideBeats 
 } from './clientAudioIntelligence';
-import { KaggleStudioModal } from './KaggleStudioModal';
+import { KaggleStudioModal, KaggleRenderPackConfig } from './KaggleStudioModal';
 import { buildKaggleNotebookJson, getKaggleGuideText, KaggleSceneInput } from './kaggleNotebookGenerator';
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -5833,6 +5833,101 @@ Output ONLY valid JSON with keys:
     } catch (e) {
         console.error("Zip export failed", e);
         setErrorMessage("Failed to create project zip file.");
+    } finally {
+        setSaveStatus('idle');
+    }
+  };
+
+  const handleExportKaggleRenderPack = async (config?: Partial<KaggleRenderPackConfig>) => {
+    setSaveStatus('saving');
+    try {
+        const zip = new JSZip();
+        const scenesPayload = buildKaggleScenesPayload();
+
+        // 1. Pre-loaded Kaggle Free GPU Notebook (.ipynb)
+        const ipynbContent = buildKaggleNotebookJson({
+            projectName,
+            narrative,
+            styleName: selectedStyle.name,
+            audioFileName,
+            characters: visualRefs.map((r) => ({ name: r.name, description: r.description })),
+            scenes: scenesPayload,
+            engine: config?.engine || 'ltx-video-0.9.5',
+            qualityPreset: config?.qualityPreset || 'balanced',
+            generationMode: config?.generationMode || 'auto',
+            promptSource: config?.promptSource || 'video',
+            startScene: config?.startScene || 1,
+            endScene: config?.endScene ?? 0,
+            enableCrossfade: config?.enableCrossfade ?? true,
+        });
+        zip.file('audioarc_kaggle_studio.ipynb', ipynbContent);
+
+        // 2. Clean project_data.json for Kaggle Input auto-discovery
+        const projectState = {
+            version: '1.2-kaggle-pack',
+            projectName,
+            lyrics,
+            narrative,
+            selectedStyleId,
+            styleName: selectedStyle.name,
+            visualRefs: visualRefs.map(({ image, ...rest }) => rest),
+            storyboard: storyboard?.map((s, idx) => {
+                const { generatedImage, ...rest } = s;
+                return {
+                    ...rest,
+                    imageFilename: s.imageFilename || `scene_${String(idx + 1).padStart(2, '0')}.png`,
+                };
+            }) || null,
+            scenes: scenesPayload,
+        };
+        zip.file('project_data.json', JSON.stringify(projectState, null, 2));
+
+        // 3. Lyrics (.lrc) & Kaggle Quickstart Guide
+        zip.file('lyrics.lrc', generateLrcContent(storyboard, lyrics, projectName, audioDuration));
+        zip.file('kaggle_gpu_guide.txt', getKaggleGuideText(projectName));
+
+        // 4. Generated Storyboard Keyframe Images (for LTX-Video I2V & SVD-XT)
+        const imgFolder = zip.folder('images');
+        let packedImages = 0;
+        storyboard?.forEach((scene, idx) => {
+            if (scene.generatedImage) {
+                const parts = getBase64Parts(scene.generatedImage);
+                if (parts) {
+                    const ext = parts.mimeType?.includes('jpeg') || parts.mimeType?.includes('jpg') ? 'jpg' : 'png';
+                    const fname = scene.imageFilename || `scene_${String(idx + 1).padStart(2, '0')}.${ext}`;
+                    imgFolder?.file(fname, parts.data, { base64: true });
+                    packedImages++;
+                }
+            }
+        });
+
+        // 5. Uploaded Audio Track (auto-detected & muxed by Kaggle Step 7!)
+        let packedAudio = false;
+        if (audioFile) {
+            try {
+                const audioBuf = await audioFile.arrayBuffer();
+                const safeAudioName = (audioFile.name || 'soundtrack.mp3').replace(/[^a-zA-Z0-9._-]/g, '_');
+                zip.folder('audio')?.file(safeAudioName, audioBuf);
+                packedAudio = true;
+            } catch (audioErr) {
+                console.warn('Could not bundle audio track in Kaggle Render Pack:', audioErr);
+            }
+        }
+
+        const content = await zip.generateAsync({ type: 'blob' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(content);
+        a.download = getExportFilename('kaggle_render_pack', 'zip');
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        setNotification(
+            `Exported Kaggle Render Pack (.zip) — ${scenesPayload.length} scenes, ${packedImages} keyframes${
+                packedAudio ? ' + soundtrack audio' : ''
+            }!`
+        );
+    } catch (e) {
+        console.error('Kaggle Render Pack export failed', e);
+        setErrorMessage('Failed to create Kaggle Render Pack zip.');
     } finally {
         setSaveStatus('idle');
     }
@@ -11847,7 +11942,9 @@ Example:
 
                   <div className="p-6 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5 max-h-[50vh] overflow-y-auto custom-scrollbar">
                       <button onClick={()=>handleExportProjectZip()} className="export-btn"><FileArchive size={24} className="text-yellow-400"/> Project ZIP</button>
-                      <button onClick={()=>{setShowExport(false); setShowKaggleModal(true);}} className="export-btn border-cyan-400/50 bg-gradient-to-br from-cyan-950/50 to-emerald-950/40 hover:from-cyan-900/60 hover:to-emerald-900/50 text-cyan-200 font-bold" title="Render your storyboard for FREE on Kaggle Super GPUs (T4 x2 / P100) using LTX-Video, Wan 2.1, CogVideoX, AnimateDiff & more"><Rocket size={24} className="text-cyan-300"/> Kaggle GPU (.ipynb)</button>
+                      <button onClick={()=>{setShowExport(false); setShowKaggleModal(true);}} className="export-btn border-cyan-400/50 bg-gradient-to-br from-cyan-950/50 to-emerald-950/40 hover:from-cyan-900/60 hover:to-emerald-900/50 text-cyan-200 font-bold" title="Open Kaggle Free Super-GPU Studio to pick LTX-Video, Wan 2.1, CogVideoX, AnimateDiff & more"><Rocket size={24} className="text-cyan-300"/> Kaggle Studio</button>
+                      <button onClick={()=>handleExport('kaggle_ipynb')} className="export-btn border-cyan-500/30 bg-cyan-950/20 hover:bg-cyan-900/35 text-cyan-200" title="Direct 1-click download of pre-loaded Kaggle GPU Notebook (.ipynb) with LTX-Video & small open-source video models"><Download size={24} className="text-cyan-400"/> Kaggle (.ipynb)</button>
+                      <button onClick={()=>handleExportKaggleRenderPack()} className="export-btn border-emerald-500/35 bg-emerald-950/25 hover:bg-emerald-900/40 text-emerald-200" title="Download dedicated Kaggle Render Pack ZIP (notebook + keyframes + project JSON + uploaded song audio for auto-muxing)"><FileArchive size={24} className="text-emerald-400"/> Kaggle Pack (.zip)</button>
                       <button onClick={()=>{setShowExport(false); handleExportMasterProductionNotesPDF();}} className="export-btn border-indigo-500/40 bg-indigo-950/25 hover:bg-indigo-900/40 text-indigo-200 font-bold" title="Export complete Master Production Notes PDF including character descriptions, visual style references, full script/lyrics, and detailed scene list"><BookOpen size={24} className="text-indigo-400"/> Master Notes PDF</button>
                       <button onClick={()=>{setShowExport(false); setShowGoogleFlowModal(true);}} className="export-btn border-blue-500/40 bg-blue-950/20 hover:bg-blue-900/40 text-blue-300 font-bold" title="Open Google Flow Studio Bridge with macro camera commands & Google Sheets Apps Script automation"><Sparkles size={24} className="text-blue-400"/> Google Flow</button>
                       <button onClick={()=>handleExport('google_flow')} className="export-btn" title="Download Google Flow formatted production script (.txt)"><FileText size={24} className="text-teal-400"/> Flow Script</button>
@@ -12181,10 +12278,11 @@ Example:
         narrative={narrative}
         styleName={selectedStyle.name}
         audioFileName={audioFileName}
+        hasAudioTrack={Boolean(audioFile)}
         characters={visualRefs.map((r) => ({ name: r.name, description: r.description }))}
         scenes={buildKaggleScenesPayload()}
         keyframeCount={storyboard?.filter((s) => Boolean(s.generatedImage)).length || 0}
-        onDownloadProjectZip={() => handleExportProjectZip()}
+        onDownloadKagglePack={(cfg) => handleExportKaggleRenderPack(cfg)}
         onNotify={(msg) => setNotification(msg)}
         getExportFilename={getExportFilename}
       />

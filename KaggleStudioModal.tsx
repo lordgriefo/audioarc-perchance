@@ -13,6 +13,7 @@ import {
   Sliders,
   Rocket,
   Image as ImageIcon,
+  Music,
 } from 'lucide-react';
 import {
   KAGGLE_VIDEO_ENGINES,
@@ -25,6 +26,16 @@ import {
   getKaggleGuideText,
 } from './kaggleNotebookGenerator';
 
+export interface KaggleRenderPackConfig {
+  engine: KaggleVideoEngineId;
+  qualityPreset: KaggleQualityPreset;
+  generationMode: KaggleGenerationMode;
+  promptSource: KagglePromptSource;
+  startScene: number;
+  endScene: number;
+  enableCrossfade: boolean;
+}
+
 interface KaggleStudioModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -32,10 +43,11 @@ interface KaggleStudioModalProps {
   narrative: string;
   styleName: string;
   audioFileName: string;
+  hasAudioTrack?: boolean;
   characters: Array<{ name: string; description: string }>;
   scenes: KaggleSceneInput[];
   keyframeCount: number;
-  onDownloadProjectZip: () => void;
+  onDownloadKagglePack: (config: KaggleRenderPackConfig) => void;
   onNotify?: (msg: string) => void;
   getExportFilename: (suffix: string, ext: string) => string;
 }
@@ -57,10 +69,11 @@ export const KaggleStudioModal: React.FC<KaggleStudioModalProps> = ({
   narrative,
   styleName,
   audioFileName,
+  hasAudioTrack,
   characters,
   scenes,
   keyframeCount,
-  onDownloadProjectZip,
+  onDownloadKagglePack,
   onNotify,
   getExportFilename,
 }) => {
@@ -187,10 +200,17 @@ export const KaggleStudioModal: React.FC<KaggleStudioModalProps> = ({
               </div>
             </div>
             <div className="bg-black/40 border border-white/10 rounded-xl p-3">
-              <div className="text-[10px] uppercase tracking-wider text-gray-500 font-bold">Keyframes Ready</div>
-              <div className="text-xs font-bold text-emerald-300 mt-0.5 flex items-center gap-1">
-                <ImageIcon size={12} />
-                {keyframeCount > 0 ? `${keyframeCount} (in Project ZIP)` : 'Text-to-Video ready'}
+              <div className="text-[10px] uppercase tracking-wider text-gray-500 font-bold">Keyframes &amp; Audio</div>
+              <div className="text-xs font-bold text-emerald-300 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                <span className="inline-flex items-center gap-1">
+                  <ImageIcon size={12} />
+                  {keyframeCount > 0 ? `${keyframeCount} img` : 'T2V'}
+                </span>
+                <span className="text-gray-600">•</span>
+                <span className={`inline-flex items-center gap-1 ${hasAudioTrack ? 'text-pink-300' : 'text-gray-400'}`}>
+                  <Music size={12} />
+                  {hasAudioTrack ? 'Song Ready' : 'No Song'}
+                </span>
               </div>
             </div>
             <div className="bg-black/40 border border-white/10 rounded-xl p-3">
@@ -390,12 +410,22 @@ export const KaggleStudioModal: React.FC<KaggleStudioModalProps> = ({
           <div className="flex flex-wrap items-center gap-2.5 ml-auto">
             <button
               type="button"
-              onClick={onDownloadProjectZip}
+              onClick={() =>
+                onDownloadKagglePack({
+                  engine: selectedEngine,
+                  qualityPreset,
+                  generationMode,
+                  promptSource,
+                  startScene,
+                  endScene,
+                  enableCrossfade,
+                })
+              }
               className="px-3.5 py-2 bg-yellow-500/15 hover:bg-yellow-500/25 text-yellow-200 border border-yellow-500/40 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors"
-              title="Download full AudioArc Project ZIP (includes keyframes, project_data.json, and Kaggle notebook)"
+              title="Download dedicated Kaggle Render Pack ZIP containing your custom .ipynb notebook, keyframes, project JSON, lyrics, and uploaded audio track"
             >
               <FileArchive size={14} />
-              <span>Project ZIP + Notebook</span>
+              <span>Kaggle Render Pack (.zip)</span>
             </button>
 
             <a
