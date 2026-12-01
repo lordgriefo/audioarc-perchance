@@ -22,7 +22,7 @@ import {
   Maximize2, Link as LinkIcon, Paperclip, Printer, User, Cloud,
   FileJson, FileArchive, VideoIcon, UserPlus, Cpu, BookOpen, Mic, Coffee, Key,
   SlidersHorizontal, BookmarkPlus, ArrowLeftRight, UserCheck, Tag, Compass, Bot, LayoutGrid, Merge, Contrast,
-  Eye, EyeOff, FileSpreadsheet, Menu, Smartphone, Scissors, Rocket
+  Eye, EyeOff, FileSpreadsheet, Menu, Smartphone, Scissors, Rocket, Flame
 } from 'lucide-react';
 import JSZip from 'jszip';
 import * as idb from 'idb-keyval';
@@ -924,6 +924,7 @@ export const App: React.FC = () => {
   const [googleFlowFormat, setGoogleFlowFormat] = useState<'all' | 'image' | 'video'>('all');
 
   const [influenceSearch, setInfluenceSearch] = useState<string>('');
+  const [lastForgedStyle, setLastForgedStyle] = useState<{ name: string; desc: string } | null>(null);
   const [styleDropdownOpen, setStyleDropdownOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [customModalName, setCustomModalName] = useState('');
@@ -4889,8 +4890,8 @@ Note: "category" must be one of: "lighting", "camera", "color", "motion", "aesth
     return `${lighting}. Masterful cinematic framing ${optics}. Camera execution features ${camera}, evoking an unmistakable visual identity for "${styleQuery}".`;
   };
 
-  const handleAskCinematographer = async () => {
-    const query = customModalName.trim();
+  const handleAskCinematographer = async (overrideQuery?: string) => {
+    const query = (typeof overrideQuery === 'string' ? overrideQuery : customModalName).trim();
     if (!query) return; 
     setIsAutoFilling(true);
     try {
@@ -4926,8 +4927,10 @@ Note: "category" must be one of: "lighting", "camera", "color", "motion", "aesth
         setCustomInfluences(updatedInfluences);
         try { localStorage.setItem('audioarc_custom_influences', JSON.stringify(updatedInfluences)); } catch {}
         setSelectedInfluences(prev => Array.from(new Set([...prev, query])));
+        setLastForgedStyle({ name: query, desc: text });
         setCustomModalName('');
-        setNotification(`Cinematography style "${query}" added to library!`);
+        if (typeof overrideQuery === 'string') setInfluenceSearch('');
+        setNotification(`🔥 Style Forge: "${query}" added & selected!`);
         setTimeout(() => setNotification(null), 3500);
     } catch (e: any) {
       console.error("Ask Cinematographer Error:", e);
@@ -4937,8 +4940,10 @@ Note: "category" must be one of: "lighting", "camera", "color", "motion", "aesth
       setCustomInfluences(updatedInfluences);
       try { localStorage.setItem('audioarc_custom_influences', JSON.stringify(updatedInfluences)); } catch {}
       setSelectedInfluences(prev => Array.from(new Set([...prev, query])));
+      setLastForgedStyle({ name: query, desc: fallbackText });
       setCustomModalName('');
-      setNotification(`Cinematography style "${query}" created!`);
+      if (typeof overrideQuery === 'string') setInfluenceSearch('');
+      setNotification(`🔥 Style Forge: "${query}" created & selected!`);
       setTimeout(() => setNotification(null), 3500);
     } finally {
       setIsAutoFilling(false);
@@ -7799,7 +7804,7 @@ Example:
                     </div>
                 </div>
 
-                <div className="bg-[#121212] rounded-xl border border-white/10 shadow-xl overflow-hidden flex flex-col shrink-0 h-[600px]">
+                <div className="bg-[#121212] rounded-xl border border-white/10 shadow-xl overflow-hidden flex flex-col shrink-0 h-[680px]">
                     <div className="bg-white/5 px-4 py-3 border-b border-white/5 flex flex-col gap-3 shrink-0">                        <div className="flex justify-between items-center"> 
   <div className="flex items-center gap-2 overflow-hidden"> 
     <label className="text-xs font-bold text-gray-300 uppercase tracking-wider truncate">Influence Library</label> 
@@ -7810,31 +7815,110 @@ Example:
     <button onClick={()=>setSelectedInfluences([])} disabled={selectedInfluences.length===0} className="text-[10px] text-gray-500 hover:text-white flex items-center gap-0.5 transition-colors shrink-0 disabled:opacity-30"><X size={10}/> Clear</button> 
   </div>
 </div>
-                        <div className="flex flex-col gap-2">
-                             <div className="flex items-center gap-2">
-                                <Search size={12} className="text-gray-500" />
-                                <input type="text" placeholder="Search directors, genres, vibes..." value={influenceSearch} onChange={e=>setInfluenceSearch(e.target.value)} className="bg-black border border-white/10 rounded-lg py-2 px-2 text-xs w-full focus:border-white/30 outline-none transition-all"/>
+                        <div className="flex flex-col gap-2.5">
+                            {/* STYLE FORGE — Featured AI Master Cinematographer Panel */}
+                            <div className="rounded-xl bg-gradient-to-br from-purple-950/65 via-[#181226] to-amber-950/35 border border-purple-400/45 p-3 shadow-lg shadow-purple-950/30">
+                                <div className="flex items-center justify-between gap-2 mb-1">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                        <Flame size={14} className="text-amber-400 shrink-0" />
+                                        <span className="text-xs font-extrabold tracking-wide text-white uppercase">Style Forge</span>
+                                        <span className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-purple-500/25 text-purple-200 border border-purple-400/40 shrink-0">
+                                            Master Cinematographer
+                                        </span>
+                                    </div>
+                                    <button
+                                      onClick={() => setShowCustomModal(true)}
+                                      className="text-[10px] text-blue-300 hover:text-white flex items-center gap-1 bg-blue-950/40 hover:bg-blue-900/50 border border-blue-500/30 px-2 py-0.5 rounded-md transition-colors shrink-0"
+                                      title="Manually write your own custom influence card"
+                                    >
+                                      <Plus size={10} /> Manual
+                                    </button>
+                                </div>
+                                <p className="text-[11px] text-purple-200/80 leading-snug mb-2">
+                                    Drop in <strong className="text-white">anything</strong> — a vibe, place, film, era, or weird idea — and get a Master Cinematographer&apos;s lighting, lens, palette &amp; camera take added straight to your library.
+                                </p>
+                                <div className="flex items-center gap-2">
+                                    <input
+                                      type="text"
+                                      placeholder='Try "1970s haunted roller rink on 16mm" or "Lynchian desert motel"...'
+                                      value={customModalName}
+                                      onChange={e => setCustomModalName(e.target.value)}
+                                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAskCinematographer(); } }}
+                                      className="bg-black/70 border border-purple-400/35 focus:border-amber-400/70 rounded-lg py-2 px-3 text-xs text-white placeholder-gray-400 w-full outline-none transition-all"
+                                    />
+                                    <button
+                                      onClick={() => handleAskCinematographer()}
+                                      disabled={isAutoFilling || !customModalName.trim()}
+                                      className="flex items-center gap-1.5 bg-gradient-to-r from-purple-600 to-amber-500 hover:from-purple-500 hover:to-amber-400 text-white px-3.5 py-2 rounded-lg text-[11px] font-extrabold transition-all uppercase tracking-wide shrink-0 shadow-md shadow-purple-900/40 disabled:opacity-40"
+                                      title="Forge a Master Cinematographer style breakdown from anything you type"
+                                    >
+                                      {isAutoFilling ? <Loader2 size={12} className="animate-spin" /> : <Flame size={12} />}
+                                      <span>{isAutoFilling ? 'Forging...' : 'Forge Style'}</span>
+                                    </button>
+                                </div>
+                                {/* Quick Inspiration Sparks */}
+                                <div className="flex items-center gap-1.5 flex-wrap mt-2">
+                                    <span className="text-[9px] uppercase tracking-wider text-purple-300/60 font-bold">Sparks:</span>
+                                    {[
+                                      '16mm Acid Western',
+                                      'Rainy Neon Laundromat',
+                                      '1970s Giallo Fever Dream',
+                                      'Analog VHS Skate Tape',
+                                    ].map((spark) => (
+                                      <button
+                                        key={spark}
+                                        type="button"
+                                        disabled={isAutoFilling}
+                                        onClick={() => setCustomModalName(spark)}
+                                        className="text-[9px] px-2 py-0.5 rounded-full bg-white/5 hover:bg-purple-500/25 text-purple-200/80 hover:text-white border border-white/10 hover:border-purple-400/40 transition-colors"
+                                      >
+                                        + {spark}
+                                      </button>
+                                    ))}
+                                </div>
+
+                                {lastForgedStyle && (
+                                  <div className="mt-2.5 p-2.5 rounded-lg bg-black/60 border border-amber-400/35 text-[11px] animate-in fade-in">
+                                    <div className="flex items-center justify-between gap-2 mb-1">
+                                      <span className="font-bold text-amber-300 flex items-center gap-1 truncate">
+                                        <Sparkles size={11} className="shrink-0" />
+                                        Forged &amp; Active: &ldquo;{lastForgedStyle.name}&rdquo;
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setLastForgedStyle(null)}
+                                        className="text-gray-500 hover:text-white p-0.5"
+                                        title="Dismiss preview"
+                                      >
+                                        <X size={11} />
+                                      </button>
+                                    </div>
+                                    <p className="text-gray-200 leading-relaxed">{lastForgedStyle.desc}</p>
+                                  </div>
+                                )}
                             </div>
-                            <div className="flex items-center gap-2">
-                                <input 
-                                  type="text" 
-                                  placeholder="Ask master cinematographer..." 
-                                  value={customModalName} 
-                                  onChange={e => setCustomModalName(e.target.value)} 
-                                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAskCinematographer(); } }}
-                                  className="bg-black border border-white/10 rounded-lg py-2 px-2 text-xs w-full focus:border-white/30 outline-none transition-all"
+
+                            {/* Preset Library Filter Search */}
+                            <div className="flex items-center gap-2 bg-black/60 border border-white/10 rounded-lg px-2.5 py-1.5 focus-within:border-white/30 transition-all">
+                                <Search size={12} className="text-gray-500 shrink-0" />
+                                <input
+                                  type="text"
+                                  placeholder="Filter preset directors, genres, vibes..."
+                                  value={influenceSearch}
+                                  onChange={e => setInfluenceSearch(e.target.value)}
+                                  className="bg-transparent text-xs text-white placeholder-gray-500 w-full outline-none"
                                 />
-                                <button 
-                                  onClick={handleAskCinematographer} 
-                                  disabled={isAutoFilling || !customModalName.trim()} 
-                                  className="flex items-center gap-1 bg-purple-900/30 border border-purple-500/40 hover:bg-purple-900/50 text-purple-300 px-3 py-2 rounded-lg text-[10px] font-bold transition-colors uppercase tracking-wide shrink-0 disabled:opacity-40"
-                                  title="Synthesize custom visual style"
-                                >
-                                  {isAutoFilling ? <Loader2 size={10} className="animate-spin" /> : <Sparkles size={10} />}
-                                  <span>{isAutoFilling ? 'Crafting...' : 'Ask'}</span>
-                                </button>
+                                {influenceSearch && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setInfluenceSearch('')}
+                                    className="text-gray-500 hover:text-white"
+                                    title="Clear filter"
+                                  >
+                                    <X size={11} />
+                                  </button>
+                                )}
                             </div>
-                            <button onClick={()=>setShowCustomModal(true)} className="flex items-center gap-1 bg-blue-900/20 border border-blue-500/30 hover:bg-blue-900/40 text-blue-300 px-3 py-2 rounded-lg text-[10px] font-bold transition-colors uppercase tracking-wide shrink-0 w-full justify-center"><Plus size={10}/> Add Manual Custom</button>
                         </div>
 
                     </div>
@@ -7856,7 +7940,25 @@ Example:
                                     </div>
                                 </div>
                             ))}
-                            {Object.keys(getFilteredCategories()).length === 0 && ( <div className="h-full flex flex-col items-center justify-center text-gray-600 gap-2 py-20"> <Search size={32} className="opacity-20"/> <p className="text-sm">No influences found.</p> </div> )}
+                            {Object.keys(getFilteredCategories()).length === 0 && (
+                              <div className="h-full flex flex-col items-center justify-center text-gray-400 gap-3 py-14 px-4 text-center">
+                                <Flame size={32} className="text-amber-400/70" />
+                                <p className="text-xs text-gray-400">
+                                  No preset matches <strong className="text-white">&ldquo;{influenceSearch}&rdquo;</strong> — forge it directly with the Master Cinematographer!
+                                </p>
+                                {influenceSearch.trim() && (
+                                  <button
+                                    type="button"
+                                    disabled={isAutoFilling}
+                                    onClick={() => handleAskCinematographer(influenceSearch)}
+                                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-gradient-to-r from-purple-600 to-amber-500 hover:from-purple-500 hover:to-amber-400 text-white text-xs font-extrabold shadow-md transition-all disabled:opacity-40"
+                                  >
+                                    {isAutoFilling ? <Loader2 size={13} className="animate-spin" /> : <Flame size={13} />}
+                                    <span>{isAutoFilling ? 'Forging...' : `Forge "${influenceSearch.trim()}" in Style Forge`}</span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
                         </div>
                     </div>
                 </div>
