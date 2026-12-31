@@ -1675,147 +1675,196 @@ export const App: React.FC = () => {
           baseUrl = `https://${baseUrl}`;
       }
 
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 180000); // 3 minute timeout
+      const apiKey = pollinationsApiKey.trim().replace(/^Bearer\s+/i, '');
+      const headers: Record<string, string> = {
+          'Content-Type': 'application/json'
+      };
+      if (apiKey) {
+          headers['Authorization'] = `Bearer ${apiKey}`;
+      }
+
+      let userContent: any = prompt;
+      if (images && images.length > 0) {
+          userContent = [
+              { type: 'text', text: prompt },
+              ...images.map(img => ({
+                  type: 'image_url',
+                  image_url: { url: img.startsWith('data:') ? img : `data:image/jpeg;base64,${img}` }
+              }))
+          ];
+      }
+
+      const messages = [
+          { role: 'system', content: 'You are an elite cinematic music video director and prompt engineer. Strictly adhere to formatting instructions.' },
+          { role: 'user', content: userContent }
+      ];
+
+      const modelSupportsTemperature = (m: string) =>
+          !/^(openai$|openai\/|gpt-5|gpt-6|o1|o3|o4|google\/gemini|gemini|anthropic\/|claude)/i.test(m.trim());
+      const modelSupportsJsonFormat = (m: string) =>
+          !/^(anthropic\/|claude)/i.test(m.trim());
+
+      const parsePolliError = async (res: Response): Promise<{ message: string; code: string; status: number; fixUrl?: string }> => {
+          let message = `HTTP ${res.status}: ${res.statusText}`;
+          let code = '';
+          let fixUrl: string | undefined;
+          try {
+              const raw = await res.text();
+              try {
+                  const errData = JSON.parse(raw);
+                  const errObj = errData?.error || errData?.details?.error || errData;
+                  message = errObj?.message || errData?.message || (typeof errData?.error === 'string' ? errData.error : raw.slice(0, 260));
+                  code = String(errObj?.code || '');
+                  if (typeof errObj?.fixUrl === 'string') fixUrl = errObj.fixUrl;
+              } catch {
+                  if (raw.trim()) message = raw.trim().slice(0, 260);
+              }
+          } catch {}
+          return { message, code, status: res.status, fixUrl };
+      };
+
+      const fetchWithTimeout = async (url: string, init: RequestInit, ms = 180000): Promise<Response> => {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), ms);
+          try {
+              return await fetch(url, { ...init, signal: controller.signal });
+          } finally {
+              clearTimeout(timeoutId);
+          }
+      };
 
       try {
-          const headers: Record<string, string> = {
-              'Content-Type': 'application/json'
-          };
-          if (pollinationsApiKey.trim()) {
-              headers['Authorization'] = `Bearer ${pollinationsApiKey.trim().replace(/^Bearer\s+/i, '')}`;
-          }
-
-          let userContent: any = prompt;
-          if (images && images.length > 0) {
-              userContent = [
-                  { type: 'text', text: prompt },
-                  ...images.map(img => ({
-                      type: 'image_url',
-                      image_url: { url: img.startsWith('data:') ? img : `data:image/jpeg;base64,${img}` }
-                  }))
-              ];
-          }
-
           let resultText = '';
 
-          // If user pointed to gen.pollinations.ai or an OpenAI-compatible endpoint
           if (baseUrl.includes('gen.pollinations.ai') || baseUrl.includes('/v1')) {
               const url = baseUrl.endsWith('/chat/completions') ? baseUrl : `${baseUrl}/chat/completions`;
-              const payload: any = {
-                  model: (images && images.length > 0) ? 'openai' : (pollinationsModel || 'openai'),
-                  messages: [
-                      { role: 'system', content: 'You are an elite cinematic music video director and prompt engineer. Strictly adhere to formatting instructions.' },
-                      { role: 'user', content: userContent }
-                  ],
-                  temperature: 0.7
-              };
-              if (isJson) payload.response_format = { type: 'json_object' };
+              const primaryModel = (images && images.length > 0) ? 'openai' : (pollinationsModel || 'openai');
+              const candidateModels: string[] = [primaryModel];
+              if (primaryModel !== 'openai') candidateModels.push('openai');
+              if (!(images && images.length > 0) && !candidateModels.includes('tencent/hy4.1-flash')) {
+                  candidateModels.push('tencent/hy4.1-flash');
+              }
 
-              const res = await fetch(url, {
-                  method: 'POST',
-                  signal: controller.signal,
-                  headers,
-                  body: JSON.stringify(payload)
-              });
-              clearTimeout(timeoutId);
+              let lastErr: { message: string; code: string; status: number; fixUrl?: string } | null = null;
 
-              if (!res.ok) {
-                  let errText = `HTTP ${res.status}: ${res.statusText}`;
-                  let requiresKey = res.status === 401 || res.status === 402;
-                  try {
-                      const errData = await res.json();
-                      errText = errData.error?.message || errData.message || JSON.stringify(errData);
-                      if (/api key is required|quota|pollen|usdc/i.test(errText)) {
-                          requiresKey = true;
-                      }
-                  } catch {}
+              for (const modelName of candidateModels) {
+                  let useTemp = modelSupportsTemperature(modelName);
+                  let useJsonFmt = isJson && modelSupportsJsonFormat(modelName);
 
-                  // Auto-fallback 1: If current model requires an API key and user has none, retry with free 'openai' model
-                  if (requiresKey && !pollinationsApiKey.trim() && (pollinationsModel || 'openai') !== 'openai') {
-                      console.warn(`[Pollinations] Model '${pollinationsModel}' requires API key. Auto-recovering with free 'openai' model.`);
-                      payload.model = 'openai';
-                      try {
-                          const retryRes = await fetch(url, {
-                              method: 'POST',
-                              signal: controller.signal,
-                              headers,
-                              body: JSON.stringify(payload)
-                          });
-                          if (retryRes.ok) {
-                              const retryData = await retryRes.json();
-                              resultText = retryData.choices?.[0]?.message?.content || '';
-                              if (resultText) {
-                                  updateUsage(null, prompt, resultText);
-                                  return resultText;
-                              }
+                  for (let attempt = 0; attempt < 3; attempt++) {
+                      const payload: any = { model: modelName, messages };
+                      if (useTemp) payload.temperature = 0.7;
+                      if (useJsonFmt) payload.response_format = { type: 'json_object' };
+
+                      const res = await fetchWithTimeout(url, {
+                          method: 'POST',
+                          headers,
+                          body: JSON.stringify(payload)
+                      });
+
+                      if (res.ok) {
+                          const data = await res.json();
+                          resultText = data?.choices?.[0]?.message?.content || data?.choices?.[0]?.text || '';
+                          if (resultText.trim()) {
+                              updateUsage(null, prompt, resultText);
+                              return resultText;
                           }
-                      } catch (retryErr) {
-                          console.warn('[Pollinations] Fallback to openai model failed:', retryErr);
+                          lastErr = { message: `Empty response from Pollinations model '${modelName}'.`, code: 'EMPTY_RESPONSE', status: 200 };
+                          break;
                       }
+
+                      const err = await parsePolliError(res);
+                      lastErr = err;
+                      console.warn(`[Pollinations] ${modelName} attempt ${attempt + 1} failed (${err.status}): ${err.message}`);
+
+                      if (err.status === 400 && (useTemp || useJsonFmt) && /temperature|response_format|json_object|unsupported|invalid.*param/i.test(err.message)) {
+                          if (/temperature/i.test(err.message)) useTemp = false;
+                          else if (/response_format|json/i.test(err.message)) useJsonFmt = false;
+                          else { useTemp = false; useJsonFmt = false; }
+                          continue;
+                      }
+
+                      if ((err.status === 429 || err.status === 502 || err.status === 503 || err.status === 504) && attempt < 2) {
+                          const retryAfter = Number(res.headers.get('retry-after'));
+                          const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
+                              ? Math.min(8000, retryAfter * 1000)
+                              : 1500 * (attempt + 1);
+                          await new Promise(r => setTimeout(r, delayMs));
+                          continue;
+                      }
+
+                      if (err.status === 401 || /valid api key is required|unauthorized/i.test(err.message)) {
+                          break;
+                      }
+
+                      break;
                   }
 
-                  // Auto-fallback 2: If gen.pollinations.ai endpoint throws key requirement, fallback to text.pollinations.ai
-                  if (!pollinationsApiKey.trim()) {
-                      try {
-                          console.warn('[Pollinations] Falling back to text.pollinations.ai anonymous endpoint.');
-                          const fbUrl = 'https://text.pollinations.ai/';
-                          const fbPayload = {
-                              messages: payload.messages,
+                  if (lastErr?.status === 401) break;
+              }
+
+              if (!apiKey) {
+                  try {
+                      console.warn('[Pollinations] No API key set — trying text.pollinations.ai anonymous endpoint.');
+                      const fbRes = await fetchWithTimeout('https://text.pollinations.ai/', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                              messages,
                               model: 'openai',
                               jsonMode: isJson,
                               seed: Math.floor(Math.random() * 1000000)
-                          };
-                          const fbRes = await fetch(fbUrl, {
-                              method: 'POST',
-                              signal: controller.signal,
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify(fbPayload)
-                          });
-                          if (fbRes.ok) {
-                              const fbText = await fbRes.text();
-                              if (fbText) {
-                                  updateUsage(null, prompt, fbText);
-                                  return fbText;
-                              }
+                          })
+                      });
+                      if (fbRes.ok) {
+                          const fbText = await fbRes.text();
+                          if (fbText.trim()) {
+                              updateUsage(null, prompt, fbText);
+                              return fbText;
                           }
-                      } catch (fbErr) {
-                          console.warn('[Pollinations] Fallback to text.pollinations.ai failed:', fbErr);
+                      } else {
+                          const fbErr = await parsePolliError(fbRes);
+                          if (fbErr.code === 'FREE_LIMIT' || fbErr.status === 402) {
+                              throw new Error(
+                                  `Pollinations Free Rate Limit (1 request / 45s without an API key). ` +
+                                  `Click "Connect Pollinations" or add a free key from enter.pollinations.ai (or switch provider to Perchance) for unlimited fast storyboard generation.`
+                              );
+                          }
+                          lastErr = fbErr;
                       }
+                  } catch (fbErr: any) {
+                      if (fbErr?.message?.includes('Pollinations Free Rate Limit')) throw fbErr;
+                      console.warn('[Pollinations] Fallback to text.pollinations.ai failed:', fbErr);
                   }
-
-                  throw new Error(`Pollinations Error: ${errText}`);
               }
-              const data = await res.json();
-              resultText = data.choices?.[0]?.message?.content || '';
+
+              const detailMsg = lastErr?.message || 'Unknown Pollinations API error';
+              const fixHint = lastErr?.fixUrl ? ` Fix/grant here: ${lastErr.fixUrl}` : '';
+              throw new Error(`Pollinations Error (${lastErr?.status || 'API'}): ${detailMsg}${fixHint}`);
           } else {
-              // Standard text.pollinations.ai endpoint
               const url = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
               const payload: any = {
-                  messages: [
-                      { role: 'system', content: 'You are an elite cinematic music video director and prompt engineer. Strictly adhere to formatting instructions.' },
-                      { role: 'user', content: prompt }
-                  ],
+                  messages,
                   model: pollinationsModel || 'openai',
                   jsonMode: isJson,
                   seed: Math.floor(Math.random() * 1000000)
               };
 
-              const res = await fetch(url, {
+              const res = await fetchWithTimeout(url, {
                   method: 'POST',
-                  signal: controller.signal,
                   headers,
                   body: JSON.stringify(payload)
               });
-              clearTimeout(timeoutId);
 
               if (!res.ok) {
-                  let errText = `HTTP ${res.status}: ${res.statusText}`;
-                  try {
-                      const errJson = await res.json();
-                      errText = errJson.details?.error?.message || errJson.error || JSON.stringify(errJson);
-                  } catch {}
-                  throw new Error(`Pollinations Error: ${errText}`);
+                  const err = await parsePolliError(res);
+                  if (err.code === 'FREE_LIMIT' || err.status === 402) {
+                      throw new Error(
+                          `Pollinations Free Rate Limit (1 request / 45s without an API key). ` +
+                          `Switch endpoint to gen.pollinations.ai/v1 and add a Pollinations API key for unlimited storyboard batches.`
+                      );
+                  }
+                  throw new Error(`Pollinations Error (${err.status}): ${err.message}`);
               }
               resultText = await res.text();
           }
@@ -1823,7 +1872,6 @@ export const App: React.FC = () => {
           updateUsage(null, prompt, resultText);
           return resultText;
       } catch (e: any) {
-          clearTimeout(timeoutId);
           if (e.name === 'AbortError') throw new Error("Pollinations request timed out after 3 minutes.");
           if (e.name === 'TypeError' && (e.message === 'Failed to fetch' || e.message === 'NetworkError when attempting to fetch resource.')) {
               throw new Error("Connection Failed: Cannot reach Pollinations. Check your internet connection or API settings.");
@@ -2036,6 +2084,9 @@ Output ONLY a valid JSON array of objects with keys: "lyric", "beat" (a one-sent
       }
   
       let fullStoryboard: ScenePrompt[] = [];
+      let successfulBatches = 0;
+      let failedBatches = 0;
+      let lastBatchErrorMsg = '';
       const BATCH_SIZE = 3;
       const totalBatches = Math.ceil(beats.length / BATCH_SIZE);
       
@@ -2043,6 +2094,9 @@ Output ONLY a valid JSON array of objects with keys: "lyric", "beat" (a one-sent
 
       for (let i = 0; i < beats.length; i += BATCH_SIZE) {
         if (stopRef.current) break;
+        if (i > 0 && provider === 'pollinations') {
+          await new Promise(r => setTimeout(r, 350));
+        }
         
         const batchIdx = Math.floor(i / BATCH_SIZE);
         const batch = beats.slice(i, i + BATCH_SIZE);
@@ -2117,14 +2171,22 @@ IMPORTANT: Respond with ONLY a valid, complete JSON array of scene objects. Do n
             }));
             fullStoryboard.push(...processedBatch);
             setStoryboard(recalcTimeline([...fullStoryboard]));
+            successfulBatches++;
             setBatchGenState(prev => ({ ...prev, success: prev.success + 1 }));
-        } catch (e) {
+        } catch (e: any) {
             console.error(`Failed to process batch ${batchIdx + 1}:`, e);
+            failedBatches++;
+            lastBatchErrorMsg = e?.message || String(e);
             setBatchGenState(prev => ({ ...prev, failures: prev.failures + 1 }));
+
+            if (batchIdx === 0 && successfulBatches === 0 && /401|402|403|api key|free rate limit|unauthorized|forbidden|pollen/i.test(lastBatchErrorMsg)) {
+                throw new Error(lastBatchErrorMsg);
+            }
             
             // Generate coherent cinematic fallback prompts for the batch rather than error strings
             const placeholders = batch.map(b => {
-                const textSnippet = b.lyric?.trim() || b.beat || 'Cinematic sequence';
+                const cleanLyric = (b.lyric || '').replace(/\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]/g, '').trim();
+                const textSnippet = cleanLyric || b.beat || 'Cinematic sequence';
                 const styleName = style?.name || 'Cinematic Film';
                 const baseVisual = `${textSnippet}. Cinematic shot, ${styleName} visual aesthetic, dramatic studio lighting, 35mm film texture.`;
                 return {
@@ -2155,11 +2217,22 @@ IMPORTANT: Respond with ONLY a valid, complete JSON array of scene objects. Do n
           throw new Error("Failed to generate any scenes. Please check your connection and try again.");
       }
 
+      if (successfulBatches === 0 && failedBatches > 0 && !stopRef.current) {
+          throw new Error(
+              `All ${failedBatches} AI prompt batches failed (${lastBatchErrorMsg || 'provider rejected requests'}). ` +
+              `Check your provider/model/API key in Settings and retry.`
+          );
+      }
+
       const finalStoryboard = recalcTimeline(fullStoryboard);
       setStoryboard(finalStoryboard);
       setHistoryStack({ past: [], future: [] });
       setHistory(prev => [{ id: Date.now().toString(), date: new Date().toLocaleString(), lyrics: lyrics.substring(0, 50) + '...', narrative, styleId: selectedStyleId, influences: influenceList, storyboard: finalStoryboard }, ...prev]);
-      setNotification("Storyboard generated successfully!");
+      if (failedBatches > 0) {
+          setErrorMessage(`${failedBatches} of ${totalBatches} prompt batches fell back to templates (${lastBatchErrorMsg}).`);
+      } else {
+          setNotification("Storyboard generated successfully!");
+      }
   
     } catch (err: any) {
       handleApiError(err, "Storyboard Generation");
@@ -2362,12 +2435,18 @@ OUTPUT: Return ONLY a valid JSON Array of objects with keys: "lyric" (string), "
         
         // --- STEP 2: Creative Detailing in Batches ---
         let fullStoryboard: ScenePrompt[] = [];
+        let successfulBatches = 0;
+        let failedBatches = 0;
+        let lastBatchErrorMsg = '';
         const BATCH_SIZE = 5;
         const totalBatches = Math.ceil(beats.length / BATCH_SIZE);
         setBatchGenState({ generating: true, current: 0, total: totalBatches, success: 0, failures: 0 });
 
         for (let i = 0; i < beats.length; i += BATCH_SIZE) {
             if (stopRef.current) break;
+            if (i > 0 && provider === 'pollinations') {
+                await new Promise(r => setTimeout(r, 350));
+            }
             
             const batchIdx = Math.floor(i / BATCH_SIZE);
             const batch = beats.slice(i, i + BATCH_SIZE);
@@ -2444,14 +2523,22 @@ Keys: "lyric", "description", "imagePrompt", "videoPrompts", "soraPrompt", "grou
 
                 fullStoryboard.push(...processedBatch);
                 setStoryboard(recalcTimeline([...fullStoryboard]));
+                successfulBatches++;
                 setBatchGenState(prev => ({ ...prev, success: prev.success + 1 }));
-            } catch (e) {
+            } catch (e: any) {
                 console.error(`Failed to process audio intelligence batch ${batchIdx + 1}:`, e);
+                failedBatches++;
+                lastBatchErrorMsg = e?.message || String(e);
                 setBatchGenState(prev => ({ ...prev, failures: prev.failures + 1 }));
+
+                if (batchIdx === 0 && successfulBatches === 0 && /401|402|403|api key|free rate limit|unauthorized|forbidden|pollen/i.test(lastBatchErrorMsg)) {
+                    throw new Error(lastBatchErrorMsg);
+                }
                 
                 // Generate coherent fallback prompts for the batch rather than error strings
                 const placeholders = batch.map(b => {
-                    const textSnippet = b.lyric?.trim() || 'Cinematic sequence';
+                    const cleanLyric = (b.lyric || '').replace(/\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]/g, '').trim();
+                    const textSnippet = cleanLyric || 'Cinematic sequence';
                     const styleName = style?.name || 'Cinematic Film';
                     const baseVisual = `${textSnippet}. Cinematic shot, ${styleName} visual aesthetic, dramatic studio lighting, 35mm film texture.`;
                     return {
@@ -2477,6 +2564,13 @@ Keys: "lyric", "description", "imagePrompt", "videoPrompts", "soraPrompt", "grou
                 setStoryboard(recalcTimeline([...fullStoryboard]));
             }
         }
+
+        if (successfulBatches === 0 && failedBatches > 0 && !stopRef.current) {
+            throw new Error(
+                `All ${failedBatches} AI prompt batches failed (${lastBatchErrorMsg || 'provider rejected requests'}). ` +
+                `Check your Pollinations connection / API key in Settings and try again.`
+            );
+        }
         
         const finalStoryboard = recalcTimeline(fullStoryboard);
         setStoryboard(finalStoryboard);
@@ -2484,8 +2578,12 @@ Keys: "lyric", "description", "imagePrompt", "videoPrompts", "soraPrompt", "grou
         setHistory(prev => [{ id: Date.now().toString(), date: new Date().toLocaleString(), lyrics: extractedLyrics.substring(0, 50)+'...', narrative, styleId: selectedStyleId, influences: influenceList, storyboard: finalStoryboard }, ...prev]);
         
         setProgress('Analysis Complete.');
-        setNotification("Audio intelligence storyboard generated!");
-        setTimeout(() => setNotification(null), 3000);
+        if (failedBatches > 0) {
+            setErrorMessage(`${failedBatches} of ${totalBatches} prompt batches used fallback templates (${lastBatchErrorMsg}).`);
+        } else {
+            setNotification("Audio intelligence storyboard generated!");
+            setTimeout(() => setNotification(null), 3000);
+        }
     } catch (err: any) {
         handleApiError(err, "Audio Intelligence");
     } finally {
